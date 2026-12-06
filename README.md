@@ -8,6 +8,8 @@ re-entry rule. LLVM (`opt` / `llc` / `wasm-ld`) does the compiling.
 It does not import or know any consumer (ludens-core, wgpu-mojo, miniaudio-mojo). The `ludens-` in the name
 names the maintainer, not a dependency. Consumers depend on *it*, and only from a wasm-only pixi feature.
 
+Agents: [AGENT.md](AGENT.md) maps each task to the section below and lists the rules a change must keep.
+
 ## Build
 
 ```
