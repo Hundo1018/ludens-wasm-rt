@@ -15,7 +15,7 @@ section is an interface); this page says where to look.
 | Run a module in JS / Python | "JS host", "Python host" | `ludens_wasm_rt/host.mjs`, `ludens_wasm_rt/wasmtime_host.py` |
 | Native against wasm64 numbers | "Native-vs-wasm64 parity" | `ludens_wasm_rt/parity.py` |
 | Shared memory and threads | "Threads" | `--threads` in `build_wasm.py` |
-| DWARF line tables | "Debug info" | `--debug` in `build_wasm.py` |
+| DWARF line tables, comparing two builds | "Debug info" | `--debug` in `build_wasm.py`, `ludens_wasm_rt/moddiff.py` |
 
 ## Rules
 
