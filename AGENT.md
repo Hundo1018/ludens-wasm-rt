@@ -16,7 +16,7 @@ section is an interface); this page says where to look.
 | Native against wasm64 numbers | "Native-vs-wasm64 parity" | `ludens_wasm_rt/parity.py` |
 | Binaryen wasm-opt: flag and how to measure it | "wasm-opt" | `--wasm-opt` in `build_wasm.py`, `ludens_wasm_rt/wasm_opt_eval.py` |
 | Shared memory and threads | "Threads" | `--threads` in `build_wasm.py` |
-| DWARF line tables | "Debug info" | `--debug` in `build_wasm.py` |
+| DWARF line tables, comparing two builds | "Debug info" | `--debug` in `build_wasm.py`, `ludens_wasm_rt/moddiff.py` |
 
 ## Rules
 

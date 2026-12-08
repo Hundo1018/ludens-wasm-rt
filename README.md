@@ -36,10 +36,29 @@ its precompiled packages were made with.
 ## Debug info
 
 `--debug line-tables` puts DWARF in the module (`.debug_info`, `.debug_line`, `.debug_str`, ...), so an address maps back
-to a `.mojo` file and line (`llvm-dwarfdump --debug-line`, `llvm-symbolizer`). It does not touch the code: the code and
-type sections are byte-identical to a build without it (checked in `tests/selftest.py`), so its hashes and behavior are
-those of the release build. The cost is size: the 1,263-byte `hello_kernel` module becomes 95,181 bytes, nearly all of it
-`.debug_str`; strip the sections for a shipped module (`llvm-strip --strip-debug`).
+to a `.mojo` file and line (`llvm-dwarfdump --debug-line`, `llvm-symbolizer`). The cost is size: the `hello_kernel` module
+grows from 1,346 to 94,517 bytes, nearly all of it `.debug_str`; strip the sections for a shipped module
+(`llvm-strip --strip-debug`).
+
+The code is **not guaranteed** to be the same as a build without it. Mojo's own frontend (before `opt`) can keep a few
+more functions out of line when it emits debug info: `mojo build --emit llvm --debug-level line-tables` of the same
+source gives more `define`s, with `opt -strip-debug` removing the debug metadata. Measured with this driver (main, Mojo
+1.2.0, LLVM 23.1.4):
+
+| module | code section without / with | functions without / with | identical |
+|---|---:|---:|---|
+| `tests/hello_kernel.mojo` | 777 / 777 | same | yes |
+| `tests/math_kernel.mojo` | 9,190 / 9,190 | same | yes |
+| `tests/parity_kernel.mojo` | 541 / 541 | same | yes |
+| `tests/host_probe.mojo` | 1,536 / 1,536 | same | yes |
+| ludens-engine `app/crash_probe.mojo` | 54,220 / 54,721 | 73 / 74 | no: one more `List[List[UInt8]]._realloc` |
+
+The frontend IR of `crash_probe` has 102 `define`s without debug info and 107 with it (`List._realloc` and four
+`alloc` instances). So a module whose crash stacks are mapped with its line tables must ship that build, stripped (the
+stripped module keeps the same code section); its hashes are those of the line-tables build, which may differ from the
+release build's. Compare two builds with `python -m ludens_wasm_rt.moddiff a.wasm b.wasm` (section sizes, which
+functions exist in only one; exit status 1 when the code or type section differs). `tests/selftest.py` checks that
+`hello_kernel` stays identical, which only shows the small case.
 
 `--debug full` adds variable locations (`.debug_loc`) but changes the generated code (`hello_kernel`: code-section hash
 `114d7d0b…` without, `a9f89a3e…` with), so do not compare its hashes with a release build. The driver says so when it is used.
