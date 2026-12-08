@@ -13,6 +13,8 @@ lld = "23.1.4.*"
 llvm-tools = "23.1.4.*"
 nodejs = "24.*"
 wasmtime-py = ">=50"
+# Binaryen for `build_wasm --wasm-opt` and `wasm_opt_eval` (#12); the driver only needs it when the flag is given.
+binaryen = "121.*"
 mojo-compiler = ">=1.2.0,<1.3"
 
 [pypi-dependencies]
