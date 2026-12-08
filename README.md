@@ -60,8 +60,10 @@ It is opt-in; a build without it is byte-identical to one made before the flag e
   no memory.
 * The audit requires exactly that import (shared and 64-bit flags set), `__stack_pointer` among the exports, and no
   exported memory; a default build still fails on any imported memory.
-* `runtime.c`'s allocator (`malloc` / `free` / `mw_alloc` / `mw_free` and the Mojo runtime's aligned alloc) is
-  serialized by one spin lock, compiled only under `__wasm_atomics__`. Nothing else in the runtime is made
+* `runtime.c`'s allocator (`malloc` / `free` / `mw_alloc` / `mw_free` and the Mojo runtime's aligned alloc): an
+  instance in the worker pool (and the instance that called `rt_pool_start`) allocates from its own bins and its own
+  1 MiB chunks of the heap, found through a per-instance wasm global, and takes the lock only to cut a chunk; any other
+  instance shares one set of bins behind a spin lock. Compiled only under `__wasm_atomics__`. Nothing else in the runtime is made
   thread-safe (`errno` and stdio are shared), so `--threads --host wasi` is refused, as is `--target native`.
 
 The host creates the memory and passes it to every instance; `initial` must be at least the module's declared
@@ -143,6 +145,21 @@ median of 5; `threads_small_jobs`: 2000 jobs of 64 trivial items):
 Every run gave the same bits as one instance. A job costs about 8 us more than a loop when the threads have their own
 cores, so hand the pool work in pieces of tens of microseconds or more, and start at most one Worker fewer than the
 cores (`navigator.hardwareConcurrency - 1`).
+
+ludens-core's parallel solver on the pool (ludens-engine `app/bench_pool.mojo`: n boxes on a floor, `cfg.parallel` and
+`cfg.parallel_collision` on, `Dispatch.from_host` over `rt_parallel_for`; median physics ms per frame, 3 runs, node 24
+against the native build with `Dispatch.parallel()`, same 4-core container). Every row, wasm and native, gives the same
+pose hash (1e3: `5769713881174860646`, 1e4: `14657788280046406089`):
+
+| threads | wasm64, 1e3 boxes | native, 1e3 | wasm64, 1e4 boxes | native, 1e4 |
+|---:|---:|---:|---:|---:|
+| 1 (serial dispatcher) | 18.1–19.2 | 16.7–16.8 | 185–197 | 170–174 |
+| 2 (1 Worker) | 17.9–18.6 | 12.2–14.7 | 177–183 | 100–109 |
+| 3 (2 Workers) | 13.7–15.1 | | 137–154 | |
+| 4 (3 Workers) | 10.7–11.2 | 8.1–8.8 | 108–113 | 68–84 |
+
+With one shared lock around the allocator the same runs got slower with every Worker (1e4: 196 ms alone, 216 / 328 /
+496 ms with 1 / 2 / 3 Workers): the solver allocates about 100,000 blocks per frame. Per-Worker bins fixed that.
 
 `pixi run test-threads` builds `tests/threads_kernel.mojo` with `--threads` and runs it (`tests/threads_run.mjs`) on
 the main instance alone, on 1 Worker and on 2 Workers sharing the memory: every value is bit-identical to the

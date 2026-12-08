@@ -96,6 +96,11 @@ def main() -> int:
             check(t["jobs"] == (0 if w == 0 else 3 + 2000), f"{w} Worker(s): jobs on the pool {t['jobs']}")
             check(t["small_wrong"] == 0, f"{w} Worker(s): every item of 2000 small jobs ran exactly once per job")
             check(t["live_drift"] == 0, f"{w} Worker(s): allocator live bytes back to the start")
+            if w == 0:
+                check(t["locks"] >= 3 * ITEMS, f"no pool: every List allocation takes the allocator lock ({t['locks']})")
+            else:
+                check(t["locks"] < 100, f"{w} Worker(s): pool instances allocate from their own bins "
+                                        f"(lock taken {t['locks']} times for {3 * ITEMS} allocations)")
             check(t["ready_after_stop"] == 0, f"{w} Worker(s): rt.stopWorkers() leaves no Worker in the pool")
         s_ = r["serial"]
         check(s_["workers"] == 0 and s_["differing"] == 0 and s_["jobs"] == 0,

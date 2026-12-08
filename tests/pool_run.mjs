@@ -19,6 +19,7 @@ async function run(src, workers) {
   x.threads_fill(ref, 0n, BigInt(n));
   const live = x.rt_live_bytes();
   const times = [];
+  const locks0 = x.rt_lock_count();
   for (let r = 0; r < reps; r++) {
     new Uint8Array(rt.memory.buffer, Number(out), n * 8).fill(0);
     const t = performance.now();
@@ -29,6 +30,7 @@ async function run(src, workers) {
   let differing = 0; for (let i = 0; i < n; i++) differing += a[i] !== b[i];
   // per-job cost: JOBS calls with 64 trivial items each (out[i] += i), every item must have run exactly JOBS times
   const JOBS = 2000, ITEMS = 64;
+  const locks = Number(x.rt_lock_count() - locks0);  // allocator lock taken during the timed fills
   const liveDrift = Number(x.rt_live_bytes() - live);  // after the filled runs, before this test's own buffer
   const small = x.mw_alloc(BigInt(ITEMS * 8), 8n);
   new Uint8Array(rt.memory.buffer, Number(small), ITEMS * 8).fill(0);
@@ -38,7 +40,7 @@ async function run(src, workers) {
   const sv = new BigInt64Array(rt.memory.buffer, Number(small), ITEMS);
   let wrong = 0; for (let i = 0; i < ITEMS; i++) wrong += sv[i] !== BigInt(i * JOBS);
   const res = { workers: rt.threads, ms: median(times), differing, jobs: Number(x.rt_pool_jobs()),
-                live_drift: liveDrift, job_us: jobUs, small_wrong: wrong };
+                live_drift: liveDrift, locks, job_us: jobUs, small_wrong: wrong };
   await rt.stopWorkers();
   res.ready_after_stop = x.rt_pool_ready();
   return res;

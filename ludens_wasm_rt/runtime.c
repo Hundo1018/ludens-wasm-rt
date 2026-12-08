@@ -71,18 +71,70 @@ static void* bump(size_t n) {
 typedef struct Hdr { size_t cls; struct Hdr* next; } Hdr;
 static Hdr* bins[48];
 
-/* A threads build (-matomics, shared memory) can call the allocator from several instances at once:
-   one spin lock around the bins and the bump pointer. Without atomics these are empty. */
+/* A threads build (-matomics, shared memory) can call the allocator from several instances at once. Instances
+   outside the worker pool share the bins above behind one spin lock. A pool Worker (rt_worker_run) has its own bins
+   and its own chunk of the heap, found through `rt_slot`, a wasm global (one per instance; clang puts an
+   address_space(1) variable in a wasm global): it takes the lock only to cut a new chunk. A block freed on a Worker
+   goes to that Worker's bins whoever allocated it; memory is never returned, as before. Without atomics the lock is
+   empty and there are no Worker bins. */
 #if defined(__wasm_atomics__)
 static int rt_lock;
-static void rt_acquire(void) { while (__atomic_exchange_n(&rt_lock, 1, __ATOMIC_ACQUIRE)) {} }
+static long long rt_lock_taken;
+static void rt_acquire(void) {
+    while (__atomic_exchange_n(&rt_lock, 1, __ATOMIC_ACQUIRE)) {
+        while (__atomic_load_n(&rt_lock, __ATOMIC_RELAXED)) {}
+    }
+    rt_lock_taken++;
+}
 static void rt_release(void) { __atomic_store_n(&rt_lock, 0, __ATOMIC_RELEASE); }
+#define RT_SLOTS 64
+#define RT_CHUNK ((size_t)1 << 20)
+static int __attribute__((address_space(1))) rt_slot;  /* 0: the shared bins; 1..RT_SLOTS-1: a pool Worker's */
+typedef struct { Hdr* bins[48]; size_t cur, end; long long live, peak; char pad[64]; } SlotHeap;
+static SlotHeap slot_heaps[RT_SLOTS];
+static int rt_slots_used;
+
+static void* slot_alloc(SlotHeap* sh, size_t size) {
+    int c = 4;
+    while (((size_t)1 << c) < size) c++;
+    size_t sz = (size_t)1 << c;
+    Hdr* h = sh->bins[c];
+    if (h) {
+        sh->bins[c] = h->next;
+    } else {
+        size_t payload = (sh->cur + 64 + 63) & ~(size_t)63;
+        if (!sh->cur || payload + sz > sh->end) {
+            size_t want = sz + 128 > RT_CHUNK ? sz + 128 : RT_CHUNK;
+            rt_acquire();
+            sh->cur = (size_t)bump(want);
+            rt_release();
+            sh->end = sh->cur + want;
+            payload = (sh->cur + 64 + 63) & ~(size_t)63;
+        }
+        sh->cur = payload + sz;
+        h = (Hdr*)payload - 1;
+    }
+    h->cls = (size_t)c;
+    sh->live += (long long)sz;
+    if (sh->live > sh->peak) sh->peak = sh->live;
+    return h + 1;
+}
+
+static void slot_free(SlotHeap* sh, void* p) {
+    Hdr* h = (Hdr*)p - 1;
+    sh->live -= (long long)1 << h->cls;
+    h->next = sh->bins[h->cls];
+    sh->bins[h->cls] = h;
+}
 #else
 static void rt_acquire(void) {}
 static void rt_release(void) {}
 #endif
 
 static void* block_alloc(size_t size) {
+#if defined(__wasm_atomics__)
+    if (rt_slot) return slot_alloc(&slot_heaps[rt_slot], size);
+#endif
     rt_acquire();
     int c = 4;
     while (((size_t)1 << c) < size) c++;
@@ -105,6 +157,9 @@ static void* block_alloc(size_t size) {
 
 static void block_free(void* p) {
     if (!p) return;
+#if defined(__wasm_atomics__)
+    if (rt_slot) { slot_free(&slot_heaps[rt_slot], p); return; }
+#endif
     rt_acquire();
     Hdr* h = (Hdr*)p - 1;
     live_bytes -= (size_t)1 << h->cls;
@@ -149,8 +204,27 @@ void* realloc(void* p, size_t n) {
     return q;
 }
 
+/* Bytes in blocks handed out and not freed. In a threads build a Worker's blocks count in its own slot (a block freed
+   on another thread than the one that allocated it moves the count between slots; the sum is right), and the peak is
+   the sum of each slot's peak, an upper bound of the true peak. */
+#if defined(__wasm_atomics__)
+EXPORT("rt_live_bytes") size_t rt_live_bytes(void) {
+    long long n = (long long)live_bytes;
+    for (int i = 1; i < RT_SLOTS; i++) n += __atomic_load_n(&slot_heaps[i].live, __ATOMIC_RELAXED);
+    return (size_t)n;
+}
+EXPORT("rt_peak_bytes") size_t rt_peak_bytes(void) {
+    long long n = (long long)peak_bytes;
+    for (int i = 1; i < RT_SLOTS; i++) n += __atomic_load_n(&slot_heaps[i].peak, __ATOMIC_RELAXED);
+    return (size_t)n;
+}
+/* How many times an instance took the allocator's lock (shared bins, or a Worker cutting a chunk). */
+EXPORT("rt_lock_count") long long rt_lock_count(void) { return __atomic_load_n(&rt_lock_taken, __ATOMIC_RELAXED); }
+#else
 EXPORT("rt_live_bytes") size_t rt_live_bytes(void) { return live_bytes; }
 EXPORT("rt_peak_bytes") size_t rt_peak_bytes(void) { return peak_bytes; }
+EXPORT("rt_lock_count") long long rt_lock_count(void) { return 0; }
+#endif
 
 /* ---- Mojo runtime: diagnostics and threads ---- */
 
@@ -224,7 +298,15 @@ static void rt_take_items(long long n, rt_task_fn task, void* data) {
     }
 }
 
+static void rt_take_slot(void) {
+    if (!rt_slot) {  /* this instance's own bins from now on; past RT_SLOTS - 1 it keeps the shared ones */
+        int s = __atomic_add_fetch(&rt_slots_used, 1, __ATOMIC_SEQ_CST);
+        if (s < RT_SLOTS) rt_slot = s;
+    }
+}
+
 EXPORT("rt_pool_start") void rt_pool_start(int workers) {
+    rt_take_slot();  /* the calling instance runs items too */
     __atomic_store_n(&pool.quit, 0, __ATOMIC_SEQ_CST);
     __atomic_store_n(&pool.expected, workers > 0 ? workers : 0, __ATOMIC_SEQ_CST);
 }
@@ -233,6 +315,7 @@ EXPORT("rt_pool_ready") int rt_pool_ready(void) { return __atomic_load_n(&pool.r
 EXPORT("rt_pool_jobs") long long rt_pool_jobs(void) { return __atomic_load_n(&pool.jobs, __ATOMIC_SEQ_CST); }
 
 EXPORT("rt_worker_run") int rt_worker_run(void) {
+    rt_take_slot();
     int seen = __atomic_load_n(&pool.gen, __ATOMIC_ACQUIRE);  /* read before counting in: see rt_parallel_for */
     __atomic_fetch_add(&pool.ready, 1, __ATOMIC_SEQ_CST);
     for (;;) {
