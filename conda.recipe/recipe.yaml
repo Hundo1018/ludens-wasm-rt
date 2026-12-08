@@ -44,8 +44,10 @@ tests:
 
 about:
   homepage: https://github.com/Hundo1018/ludens-wasm-rt
-  license: Apache-2.0 AND MIT
+  license: Apache-2.0 AND MIT AND (MIT OR NCSA)
   license_file:
     - LICENSE
     - ludens_wasm_rt/libc/musl/COPYRIGHT
+    - ludens_wasm_rt/libc/sysroot/LICENSE.emscripten
+    - ludens_wasm_rt/libc/sysroot/LICENSE.wasi-libc
   summary: Build Mojo libraries to wasm64 (LLVM retarget, minimal libc, JS host)

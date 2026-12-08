@@ -197,6 +197,8 @@ MOJO: list[str] = ["mojo"]
 
 
 # The Mojo release this driver is known to retarget correctly. retarget.py rewrites the compiler's textual IR and the
+# --wasm-opt: Binaryen levels measured bit-identical on ludens-engine's parity, B3 and game modules (README "wasm-opt").
+WASM_OPT_LEVELS = ["O1", "O2", "O3", "O4", "Os", "Oz"]
 # runtime provides KGEN / AsyncRT symbols whose signatures are Mojo's private ones, so a new minor release can break
 # the build silently. Anything else stops the build unless --allow-mojo-version (or LUDENS_ALLOW_MOJO_VERSION=1) is given.
 SUPPORTED_MOJO = (1, 2)
@@ -275,6 +277,17 @@ def build_native(entry: Path, includes: list[Path], libs: list[Lib], out: Path, 
     return 0
 
 
+def wasm_opt(out: Path, level: str, cwd: Path) -> None:
+    """Binaryen over the linked module, in place. -g keeps the name section (function names for profilers)."""
+    cmd = shlex.split(os.environ.get("LUDENS_WASM_OPT", "wasm-opt"))
+    if len(cmd) == 1 and not shutil.which(cmd[0]):
+        sys.exit("build_wasm: --wasm-opt needs Binaryen's wasm-opt on PATH (or LUDENS_WASM_OPT), e.g. "
+                 "`pixi add binaryen` in the wasm feature")
+    tmp = out.with_suffix(".opt.wasm")
+    run([*cmd, f"-{level}", "-g", str(out), "-o", str(tmp)], f"wasm-opt -{level}", cwd)
+    tmp.replace(out)
+
+
 def run_audits(wasm: Path, ir: Path, libs: list[Lib], host: str, math: str, threads: bool = False) -> None:
     data = wasmbin.parse(wasm.read_bytes())
     allowed = set(audit.RUNTIME_IMPORTS)
@@ -322,9 +335,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--allow-mojo-version", action="store_true",
                     help="build with a Mojo release other than the supported one (a warning instead of an error)")
     ap.add_argument("--debug", choices=["none", "line-tables", "full"], default="none",
-                    help="DWARF in the module (.debug_* sections). line-tables: addresses map to .mojo file:line and "
-                         "the code is byte-identical to a build without it. full: also variables, but it changes the "
-                         "generated code (measured), so do not compare its hashes with a release build")
+                    help="DWARF in the module (.debug_* sections). line-tables: addresses map to .mojo file:line; "
+                         "Mojo's frontend may keep a few more functions out of line, so the code can differ from a build "
+                         "without it (README 'Debug info'; compare with `python -m ludens_wasm_rt.moddiff`). full: also "
+                         "variables, and it changes the generated code; do not compare its hashes with a release build")
+    ap.add_argument("--wasm-opt", choices=WASM_OPT_LEVELS, default=None, metavar="LEVEL",
+                    help="run Binaryen's wasm-opt -LEVEL (O1 O2 O3 O4 Os Oz) on the linked module (LUDENS_WASM_OPT or "
+                         "`wasm-opt` on PATH). Off by default; results stay bit-identical on the measured modules "
+                         "(README 'wasm-opt'). Not with --debug: Binaryen does not keep DWARF exact")
     ap.add_argument("--threads", action="store_true",
                     help="shared-memory build: atomics on, the memory is imported as a shared memory64 `env.memory` "
                          "(max 4 GiB) and __stack_pointer / __heap_base are exported, so several instances (one per "
@@ -335,6 +353,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.threads and args.host == "wasi":
         ap.error("--threads with --host wasi is not supported (the WASI host_write stages its iovec in one static "
                  "buffer, which concurrent instances would race on)")
+    if args.wasm_opt and args.debug != "none":
+        ap.error("--wasm-opt with --debug is not supported: Binaryen rewrites the code and does not keep the line "
+                 "tables exact; map addresses with a build without --wasm-opt")
+    if args.wasm_opt and args.target == "native":
+        ap.error("--wasm-opt is a wasm64 option")
     MOJO[:] = shlex.split(args.mojo)
     print(f"build_wasm: {check_mojo_version(args.allow_mojo_version or os.environ.get('LUDENS_ALLOW_MOJO_VERSION') == '1')}")
 
@@ -374,6 +397,8 @@ def main(argv: list[str] | None = None) -> int:
          "--export=mw_alloc", "--export=mw_free", "--gc-sections", "-O2",
          "--stack-first", "-z", "stack-size=1048576", *flat,
          str(mojo_obj), *map(str, c_objs), "-o", str(out)], "wasm-ld", cwd)
+    if args.wasm_opt:
+        wasm_opt(out, args.wasm_opt, cwd)
     run_audits(out, ir, libs, args.host, args.math, args.threads)
     try:
         shown = out.relative_to(cwd)
@@ -387,6 +412,7 @@ def main(argv: list[str] | None = None) -> int:
         for fn, (pairs, fmuladd, fma) in top[:args.fma_report]:
             print(f"  {pairs:6} {fmuladd:4} {fma:4}  {fn[:140]}")
     print(f"build_wasm: {shown} ({out.stat().st_size:,} bytes, {len(flat)} exports, audits ok"
+          + (f", wasm-opt -{args.wasm_opt}" if args.wasm_opt else "")
           + (", threads: imports a shared env.memory)" if args.threads else ")"))
     if args.debug == "full":
         print("build_wasm: --debug full changes the generated code; its hashes are not those of a release build")

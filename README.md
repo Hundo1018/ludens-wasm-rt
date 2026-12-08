@@ -14,7 +14,7 @@ Agents: [AGENT.md](AGENT.md) maps each task to the section below and lists the r
 
 ```
 python3 -m ludens_wasm_rt.build_wasm [--lib path/to/lib]... entry.mojo [-I dir] -o out.wasm --export 'web_*'
-    [--math musl|host] [--host js|wasi] [--target wasm64|native] [--debug none|line-tables|full] [--threads]
+    [--math musl|host] [--host js|wasi] [--target wasm64|native] [--debug none|line-tables|full] [--threads] [--wasm-opt LEVEL]
 ```
 
 Pipeline: `mojo build --emit llvm --target-cpu x86-64` → `retarget.py` (wasm64 triple/datalayout, x86 attrs
@@ -36,15 +36,64 @@ its precompiled packages were made with.
 ## Debug info
 
 `--debug line-tables` puts DWARF in the module (`.debug_info`, `.debug_line`, `.debug_str`, ...), so an address maps back
-to a `.mojo` file and line (`llvm-dwarfdump --debug-line`, `llvm-symbolizer`). It does not touch the code: the code and
-type sections are byte-identical to a build without it (checked in `tests/selftest.py`), so its hashes and behavior are
-those of the release build. The cost is size: the 1,263-byte `hello_kernel` module becomes 95,181 bytes, nearly all of it
-`.debug_str`; strip the sections for a shipped module (`llvm-strip --strip-debug`).
+to a `.mojo` file and line (`llvm-dwarfdump --debug-line`, `llvm-symbolizer`). The cost is size: the `hello_kernel` module
+grows from 1,346 to 94,517 bytes, nearly all of it `.debug_str`; strip the sections for a shipped module
+(`llvm-strip --strip-debug`).
+
+The code is **not guaranteed** to be the same as a build without it. Mojo's own frontend (before `opt`) can keep a few
+more functions out of line when it emits debug info: `mojo build --emit llvm --debug-level line-tables` of the same
+source gives more `define`s, with `opt -strip-debug` removing the debug metadata. Measured with this driver (main, Mojo
+1.2.0, LLVM 23.1.4):
+
+| module | code section without / with | functions without / with | identical |
+|---|---:|---:|---|
+| `tests/hello_kernel.mojo` | 777 / 777 | same | yes |
+| `tests/math_kernel.mojo` | 9,190 / 9,190 | same | yes |
+| `tests/parity_kernel.mojo` | 541 / 541 | same | yes |
+| `tests/host_probe.mojo` | 1,536 / 1,536 | same | yes |
+| ludens-engine `app/crash_probe.mojo` | 54,220 / 54,721 | 73 / 74 | no: one more `List[List[UInt8]]._realloc` |
+
+The frontend IR of `crash_probe` has 102 `define`s without debug info and 107 with it (`List._realloc` and four
+`alloc` instances). So a module whose crash stacks are mapped with its line tables must ship that build, stripped (the
+stripped module keeps the same code section); its hashes are those of the line-tables build, which may differ from the
+release build's. Compare two builds with `python -m ludens_wasm_rt.moddiff a.wasm b.wasm` (section sizes, which
+functions exist in only one; exit status 1 when the code or type section differs). `tests/selftest.py` checks that
+`hello_kernel` stays identical, which only shows the small case.
 
 `--debug full` adds variable locations (`.debug_loc`) but changes the generated code (`hello_kernel`: code-section hash
 `114d7d0b…` without, `a9f89a3e…` with), so do not compare its hashes with a release build. The driver says so when it is used.
 
 The `name` section (function names for profilers and traces) is always present; `--debug` is not needed for it.
+
+## wasm-opt (`--wasm-opt LEVEL`, Binaryen)
+
+`--wasm-opt O1|O2|O3|O4|Os|Oz` runs Binaryen's `wasm-opt -LEVEL -g` on the linked module before the audits (`-g` keeps
+the `name` section). Off by default. The tool is `wasm-opt` on `PATH` (`binaryen` is in this repo's `pixi.toml`; a
+consumer adds it to its wasm feature) or `LUDENS_WASM_OPT`. It is refused with `--debug`, because Binaryen does not keep
+the line tables exact.
+
+Bit identity was measured, not assumed (Binaryen 121, ludens-engine `d3a110e` built with this driver; node 24, 4-core
+container, median of 5 runs; `python -m ludens_wasm_rt.wasm_opt_eval`). Every level left every result equal:
+
+| module | checked values | none: bytes / code | best size: level, bytes / code | time, base -> each level |
+|---|---|---|---|---|
+| `app/parity.mojo` | world hash, PCM hash, contacts (240 frames) | 1,258,180 / 1,099,348 | Os: 1,045,755 / 997,967 | (no timing) |
+| `app/bench.mojo` (B3) | pose hash, 1e3 and 1e4 bodies | 803,919 / 710,267 | O1: 677,380 / 673,240 | 1e3: 15.55 ms, 1.00–1.03x; 1e4: 162.2 ms, 0.99–1.02x |
+| `app/main.mojo` (the game, `scripts/game_node.mjs`) | mesh hash, game hash, audio RMS | 4,138,019 / 2,683,031 | Os: 2,685,204 / 2,417,321 | frame avg 24.3 us, 0.94x (O4) – 1.04x (Oz) |
+
+The total drops more than the code because the base module also carries the `name` section, which the evaluation
+runs did not keep (`--keep-names` keeps it; the driver flag always does). Code shrinks 3–10 %; speed under node moves by at most
+7 % either way (game segments) and stays within 3 % for B3, so the flag is for size, not speed. `tests/selftest.py` builds
+`hello_kernel` with `O3` and `math_kernel` with `O3` and `Os`, and checks the 1e6-sample `sinf` / `cosf` / `fmaf` / `fma`
+outputs equal the unoptimized module's byte for byte; a `--threads` build with `O3` passes `tests/threads_run.mjs`.
+
+To measure a module of your own:
+
+```
+python -m ludens_wasm_rt.wasm_opt_eval build/app.wasm --run 'python3 my_runs.py {wasm}' --levels O2,O3,Os --reps 5
+```
+
+The run command's last stdout line is `{"check": {...}, "time": {...}}`; `check` values must stay equal (exit 1 otherwise).
 
 ## Threads (`--threads`, shared memory)
 
@@ -200,7 +249,8 @@ a native reference build and the wasm64 build come from one manifest.
 
 ## Runtime and libc (`runtime.c`, `libc/`)
 
-* vendored musl subset (MIT, `libc/musl/COPYRIGHT`): math, string, ctype. No emsdk needed.
+* vendored musl subset (MIT, `libc/musl/COPYRIGHT`): math, string, ctype. No emsdk needed. A shipped module needs
+  musl's notice beside it (`ludens_wasm_rt.MUSL_COPYRIGHT`); every vendored file and its license is in `THIRD_PARTY.md`.
 * `write` → `host_write(fd, ptr, len)`, `clock_gettime` → `host_now_ns()`, `abort` → `host_write` + trap.
 * `mw_alloc(size, align)` / `mw_free(ptr)` exported (wrap `KGEN_CompilerRT_AlignedAlloc`).
 * Math is always compiled into the module from musl, including `fma` / `fmaf` (software, correctly rounded). `--math
