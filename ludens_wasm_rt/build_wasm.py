@@ -322,9 +322,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--allow-mojo-version", action="store_true",
                     help="build with a Mojo release other than the supported one (a warning instead of an error)")
     ap.add_argument("--debug", choices=["none", "line-tables", "full"], default="none",
-                    help="DWARF in the module (.debug_* sections). line-tables: addresses map to .mojo file:line and "
-                         "the code is byte-identical to a build without it. full: also variables, but it changes the "
-                         "generated code (measured), so do not compare its hashes with a release build")
+                    help="DWARF in the module (.debug_* sections). line-tables: addresses map to .mojo file:line; "
+                         "Mojo's frontend may keep a few more functions out of line, so the code can differ from a build "
+                         "without it (README 'Debug info'; compare with `python -m ludens_wasm_rt.moddiff`). full: also "
+                         "variables, and it changes the generated code; do not compare its hashes with a release build")
     ap.add_argument("--threads", action="store_true",
                     help="shared-memory build: atomics on, the memory is imported as a shared memory64 `env.memory` "
                          "(max 4 GiB) and __stack_pointer / __heap_base are exported, so several instances (one per "
