@@ -3,6 +3,8 @@
  * Supplies what Mojo-emitted IR and the miniaudio C code import, with no libc:
  *   - the Mojo runtime: KGEN_CompilerRT_AlignedAlloc/Free, diagnostics, thread
  *     counts (one thread; AsyncRT traps, nothing here starts work items);
+ *   - rt_parallel_for: a parallel-for over a worker pool of instances on the shared memory
+ *     (--threads), or a plain loop (default build); see "worker pool" below;
  *   - C malloc / calloc / realloc / free on the same allocator;
  *   - stdio for a module with no files: fopen fails (miniaudio then reports
  *     MA_DOES_NOT_EXIST), output goes to the host's `host_write` import;
@@ -175,6 +177,118 @@ void AsyncRT_DeviceContext_release(long long a) { __builtin_trap(); }
 void AsyncRT_DeviceContext_strfree(long long a) { __builtin_trap(); }
 long long AsyncRT_DeviceContext_synchronize(long long a) { __builtin_trap(); }
 void AsyncRT_DeviceContext_retain(long long a) { __builtin_trap(); }
+
+/* ---- worker pool: rt_parallel_for over instances that share the memory (--threads) ----
+ *
+ * The module starts no threads. The host runs N more instances of it on the shared memory (one per Worker, each with
+ * its own __stack_pointer), and each calls rt_worker_run(), which returns only after rt_pool_stop(). The main
+ * instance calls rt_pool_start(N) first; rt_parallel_for uses the pool once all N workers are inside rt_worker_run
+ * (rt_pool_ready() == N) and otherwise runs the items itself, in order. So does the default build, which has no
+ * pool: a host without SharedArrayBuffer gets a serial loop, not a trap.
+ *
+ * One job at a time. rt_parallel_for(n, task, data) calls task(data, i) once for every i in [0, n): the caller and
+ * the workers take items with an atomic counter, so the order and the thread an item runs on vary; items must write
+ * disjoint memory (ludens-core's Dispatch contract). The caller returns after every worker has finished the job,
+ * so the job's slots are reused only when no worker reads them. A call from inside a task (nested), from a worker,
+ * or while another instance runs a job runs serially on its own thread.
+ *
+ * Waiting: workers spin RT_SPIN times, then memory.atomic.wait on the job counter. The caller never waits with
+ * memory.atomic.wait (a browser main thread may not): it takes items, then spins until the workers are done. */
+typedef void (*rt_task_fn)(void* data, long long i);
+
+static void rt_serial_for(long long n, rt_task_fn task, void* data) {
+    for (long long i = 0; i < n; i++) task(data, i);
+}
+
+#if defined(__wasm_atomics__)
+#define RT_SPIN 20000
+static struct {
+    int gen;              /* bumped once per job; workers wait on it */
+    int expected;         /* rt_pool_start(N) */
+    int ready;            /* workers inside rt_worker_run */
+    int quit;
+    int busy;             /* a job is running */
+    int finished;         /* workers that have left the current job */
+    long long n;
+    rt_task_fn task;
+    void* data;
+    long long next;       /* next item to take */
+    long long jobs;       /* jobs run on the pool (for tests and stats) */
+} pool;
+
+static void rt_take_items(long long n, rt_task_fn task, void* data) {
+    for (;;) {
+        long long i = __atomic_fetch_add(&pool.next, 1, __ATOMIC_RELAXED);
+        if (i >= n) return;
+        task(data, i);
+    }
+}
+
+EXPORT("rt_pool_start") void rt_pool_start(int workers) {
+    __atomic_store_n(&pool.quit, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&pool.expected, workers > 0 ? workers : 0, __ATOMIC_SEQ_CST);
+}
+
+EXPORT("rt_pool_ready") int rt_pool_ready(void) { return __atomic_load_n(&pool.ready, __ATOMIC_SEQ_CST); }
+EXPORT("rt_pool_jobs") long long rt_pool_jobs(void) { return __atomic_load_n(&pool.jobs, __ATOMIC_SEQ_CST); }
+
+EXPORT("rt_worker_run") int rt_worker_run(void) {
+    int seen = __atomic_load_n(&pool.gen, __ATOMIC_ACQUIRE);  /* read before counting in: see rt_parallel_for */
+    __atomic_fetch_add(&pool.ready, 1, __ATOMIC_SEQ_CST);
+    for (;;) {
+        int g;
+        int spins = 0;
+        while ((g = __atomic_load_n(&pool.gen, __ATOMIC_ACQUIRE)) == seen) {
+            if (++spins < RT_SPIN) continue;
+            __builtin_wasm_memory_atomic_wait32(&pool.gen, seen, -1);
+        }
+        seen = g;
+        if (__atomic_load_n(&pool.quit, __ATOMIC_ACQUIRE)) {
+            __atomic_fetch_sub(&pool.ready, 1, __ATOMIC_SEQ_CST);
+            return 0;
+        }
+        rt_take_items(pool.n, pool.task, pool.data);
+        __atomic_fetch_add(&pool.finished, 1, __ATOMIC_RELEASE);
+    }
+}
+
+EXPORT("rt_pool_stop") void rt_pool_stop(void) {
+    __atomic_store_n(&pool.expected, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&pool.quit, 1, __ATOMIC_SEQ_CST);
+    __atomic_fetch_add(&pool.gen, 1, __ATOMIC_SEQ_CST);
+    __builtin_wasm_memory_atomic_notify(&pool.gen, -1);
+}
+
+EXPORT("rt_parallel_for") void rt_parallel_for(long long n, rt_task_fn task, void* data) {
+    if (n <= 0) return;
+    int workers = __atomic_load_n(&pool.expected, __ATOMIC_SEQ_CST);
+    int free_ = 0;
+    if (n == 1 || workers == 0 || __atomic_load_n(&pool.ready, __ATOMIC_SEQ_CST) != workers ||
+        !__atomic_compare_exchange_n(&pool.busy, &free_, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        rt_serial_for(n, task, data);
+        return;
+    }
+    /* Every worker counted in `ready` read `gen` before counting in, so each one sees this bump and finishes it. */
+    pool.n = n;
+    pool.task = task;
+    pool.data = data;
+    __atomic_store_n(&pool.next, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&pool.finished, 0, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&pool.gen, 1, __ATOMIC_RELEASE);
+    __builtin_wasm_memory_atomic_notify(&pool.gen, -1);
+    rt_take_items(n, task, data);
+    while (__atomic_load_n(&pool.finished, __ATOMIC_ACQUIRE) != workers) {}
+    __atomic_fetch_add(&pool.jobs, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&pool.busy, 0, __ATOMIC_RELEASE);
+}
+#else
+EXPORT("rt_pool_start") void rt_pool_start(int workers) {}
+EXPORT("rt_pool_ready") int rt_pool_ready(void) { return 0; }
+EXPORT("rt_pool_jobs") long long rt_pool_jobs(void) { return 0; }
+EXPORT("rt_worker_run") int rt_worker_run(void) { return -1; }  /* no shared memory: nothing to join */
+EXPORT("rt_pool_stop") void rt_pool_stop(void) {}
+EXPORT("rt_parallel_for") void rt_parallel_for(long long n, rt_task_fn task, void* data) { rt_serial_for(n, task, data); }
+#endif
 
 /* ---- stdio: no files ---- */
 

@@ -18,6 +18,11 @@
 //    import calls synchronously when Mojo next enters it. rt.call() / rt.call_fn() enforce the
 //    rule in debug mode (the default); rt.exports does not. Promise callbacks the runtime cannot
 //    see are not caught: wrap them with rt.when(promise, fn) to have them checked.
+//  - A --threads build imports a shared env.memory: instantiate() creates it (memory64, shared) and, with
+//    `threads: N`, starts N Workers (threads_worker.mjs), each one more instance on that memory inside rt_worker_run,
+//    so the module's rt_parallel_for runs items on N + 1 threads. rt.stopWorkers() ends them. Where a shared memory
+//    cannot be made (no SharedArrayBuffer, or a page without cross-origin isolation) and `serial` names a default
+//    build, that one is loaded instead and rt.threads is 0: rt_parallel_for then runs its items in order.
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -44,23 +49,68 @@ export function mergeImports(...fragments) {
   return merged;
 }
 
-async function compile(src, importObject) {
+async function compileModule(src) {
   if (src instanceof Promise) src = await src;
+  if (src instanceof WebAssembly.Module) return src;
   if (typeof Response !== "undefined" && src instanceof Response) {
-    if (WebAssembly.instantiateStreaming && src.headers.get("content-type") === "application/wasm") {
-      return (await WebAssembly.instantiateStreaming(src, importObject)).instance;
+    if (WebAssembly.compileStreaming && src.headers.get("content-type") === "application/wasm") {
+      return WebAssembly.compileStreaming(src);
     }
     src = await src.arrayBuffer();
   }
-  return (await WebAssembly.instantiate(src, importObject)).instance;
+  return WebAssembly.compile(src);
+}
+
+/** The memory import of a module, or null: { module, name } plus `initial` pages read from its binary. */
+export function memoryImport(module, bytes = null) {
+  const imp = WebAssembly.Module.imports(module).find((i) => i.kind === "memory");
+  if (!imp) return null;
+  return { module: imp.module, name: imp.name, initial: bytes ? importedMemoryMinimum(bytes) : null };
+}
+
+// Minimum pages of the first imported memory, from the import section (id 2) of the binary.
+function importedMemoryMinimum(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let p = 8;
+  const u = () => { let r = 0n, s = 0n; for (;;) { const x = b[p++]; r |= BigInt(x & 0x7f) << s; s += 7n; if (x < 0x80) return r; } };
+  const name = () => { const n = Number(u()); p += n; };
+  while (p < b.length) {
+    const id = b[p++], size = Number(u()), end = p + size;
+    if (id === 2) {
+      for (let n = Number(u()); n > 0; n--) {
+        name(); name();
+        const kind = b[p++];
+        if (kind === 2) { u(); return u(); }      // limits flags, then the minimum
+        if (kind === 0) u();
+        else if (kind === 1) { p++; const f = Number(u()); u(); if (f & 1) u(); }
+        else if (kind === 3) p += 2;
+        else { p++; u(); }
+      }
+    }
+    p = end;
+  }
+  return null;
+}
+
+/** A shared memory64 of `initial` pages (maximum 65536), or null where shared memory is not available. */
+export function sharedMemory64(initial = 64n) {
+  if (typeof SharedArrayBuffer === "undefined") return null;
+  if (typeof crossOriginIsolated !== "undefined" && !crossOriginIsolated) return null;
+  for (const key of ["address", "index"]) {  // the 64-bit key is `address` now; node 24 also took `index`
+    try { return new WebAssembly.Memory({ initial: BigInt(initial), maximum: 65536n, shared: true, [key]: "i64" }); } catch {}
+  }
+  return null;
 }
 
 /**
  * @param src   bytes (ArrayBuffer / Uint8Array), a Response, or a Promise of either
  * @param opts  { libs: [module | createImports fn], host: { write(fd, text), now() -> BigInt ns },
- *              debug: true }
+ *              debug: true, threads: 0 (Workers for a --threads build), stackBytes: 1 MiB (each Worker's stack),
+ *              serial: bytes / Response / Promise of a default build to load where shared memory is unavailable,
+ *              workerUrl: URL of threads_worker.mjs (default: next to this file) }
  */
-export async function instantiate(src, { libs = [], host = {}, debug = true } = {}) {
+export async function instantiate(src, { libs = [], host = {}, debug = true, threads = 0, stackBytes = 1n << 20n,
+                                         serial = null, workerUrl = null } = {}) {
   const write = host.write ?? defaultWrite;
   const now = host.now ?? nowNs;
   let inHost = 0;
@@ -70,12 +120,19 @@ export async function instantiate(src, { libs = [], host = {}, debug = true } = 
   const rt = {
     instance: null,
     exports: null,
-    get memory() { return this.exports.memory; },
+    module: null,
+    sharedMemory: null,
+    threads: 0,
+    get memory() { return this.sharedMemory ?? this.exports.memory; },
     big: (n) => BigInt(n),
     num: (p) => Number(p),
     bytes(ptr, len) { return new Uint8Array(this.memory.buffer, Number(ptr), Number(len)); },
     f32(ptr, count) { return new Float32Array(this.memory.buffer, Number(ptr), Number(count)); },
-    str(ptr, len) { return decoder.decode(this.bytes(ptr, len)); },
+    str(ptr, len) {
+      const view = this.bytes(ptr, len);
+      // TextDecoder refuses a view of a SharedArrayBuffer (a --threads build's memory): decode a copy
+      return decoder.decode(this.sharedMemory ? view.slice() : view);
+    },
     /** Copy bytes into wasm memory at ptr. */
     put(ptr, data) { this.bytes(ptr, data.length).set(data); },
     encode: (text) => encoder.encode(text),
@@ -173,7 +230,64 @@ export async function instantiate(src, { libs = [], host = {}, debug = true } = 
     for (const [name, fn] of Object.entries(table)) table[name] = guard(fn);
   }
 
-  rt.instance = await compile(src, importObject);
+  if (src instanceof Promise) src = await src;
+  if (typeof Response !== "undefined" && src instanceof Response) src = await src.arrayBuffer();
+  let module = await compileModule(src);
+  const mem = memoryImport(module, src instanceof WebAssembly.Module ? null : src);
+  if (mem) {
+    const memory = sharedMemory64(mem.initial ?? 64n);
+    if (memory) {
+      rt.sharedMemory = memory;
+      (importObject[mem.module] ??= {})[mem.name] = memory;
+    } else if (serial) {
+      module = await compileModule(serial);
+      if (memoryImport(module)) throw new Error("the `serial` module also imports its memory: give a default build");
+    } else {
+      throw new Error("this module imports a shared memory (a --threads build) and shared memory is not available " +
+                      "here (SharedArrayBuffer, cross-origin isolation); pass `serial` with a default build");
+    }
+  }
+  rt.module = module;
+  rt.instance = await WebAssembly.instantiate(module, importObject);
   rt.exports = rt.instance.exports;
+  rt.stopWorkers = async () => {};
+  if (threads > 0 && rt.sharedMemory) await startWorkers(rt, threads, BigInt(stackBytes), workerUrl, write, now);
   return rt;
+}
+
+// Start n Workers on rt's shared memory, each inside rt_worker_run, and wait until the pool counts all of them.
+async function startWorkers(rt, n, stack, workerUrl, write, now) {
+  const url = workerUrl ?? new URL("./threads_worker.mjs", import.meta.url);
+  const isNode = typeof process !== "undefined" && process.versions?.node;
+  const NodeWorker = isNode ? (await import("node:worker_threads")).Worker : null;
+  rt.exports.rt_pool_start(n);
+  const workers = [];
+  const ready = [];
+  const done = [];
+  for (let w = 0; w < n; w++) {
+    const sp = rt.exports.mw_alloc(stack, 16n) + stack;  // a stack grows down: the top of its region
+    const init = { module: rt.module, memory: rt.sharedMemory, sp, id: w };
+    const worker = isNode ? new NodeWorker(url, { workerData: init }) : new Worker(url, { type: "module" });
+    if (!isNode) worker.postMessage(init);
+    const on = (fn) => isNode ? worker.on("message", fn) : worker.addEventListener("message", (e) => fn(e.data));
+    ready.push(new Promise((resolve, reject) => {
+      on((m) => { if (m.type === "ready") resolve(); if (m.type === "write") write(m.fd, m.text); });
+      isNode ? worker.once("error", reject) : worker.addEventListener("error", reject);
+    }));
+    done.push(new Promise((resolve) => on((m) => { if (m.type === "done") resolve(); })));
+    workers.push(worker);
+  }
+  await Promise.all(ready);
+  const t0 = Date.now();
+  while (rt.exports.rt_pool_ready() !== n) {  // a Worker posts "ready" just before it calls rt_worker_run
+    if (Date.now() - t0 > 10000) throw new Error(`worker pool: ${rt.exports.rt_pool_ready()} of ${n} Workers joined`);
+    await new Promise((r) => setTimeout(r, 1));
+  }
+  rt.threads = n;
+  rt.stopWorkers = async () => {
+    rt.exports.rt_pool_stop();
+    await Promise.all(done);
+    for (const worker of workers) await worker.terminate();
+    rt.threads = 0;
+  };
 }
