@@ -16,4 +16,4 @@ ludens-wasm-build = "ludens_wasm_rt.build_wasm:main"
 packages = ["ludens_wasm_rt"]
 
 [tool.setuptools.package-data]
-ludens_wasm_rt = ["host.mjs", "runtime.c", "retarget.py", "libc/**/*"]
+ludens_wasm_rt = ["host.mjs", "threads_worker.mjs", "runtime.c", "retarget.py", "libc/**/*"]

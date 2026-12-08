@@ -99,6 +99,7 @@ The run command's last stdout line is `{"check": {...}, "time": {...}}`; `check`
 
 `--threads` builds a module that several instances can run at once on one shared memory, one instance per Worker
 (the same module, one memory, N instances; there is no `pthread_create` and the module starts no threads itself).
+`host.mjs` starts the Workers and `rt_parallel_for` hands them work (see Worker pool below).
 It is opt-in; a build without it is byte-identical to one made before the flag existed. What changes:
 
 * `llc` gets `+atomics`, every C object (libraries, musl, `runtime.c`) `-matomics`; the flag is part of the object
@@ -108,8 +109,10 @@ It is opt-in; a build without it is byte-identical to one made before the flag e
   no memory.
 * The audit requires exactly that import (shared and 64-bit flags set), `__stack_pointer` among the exports, and no
   exported memory; a default build still fails on any imported memory.
-* `runtime.c`'s allocator (`malloc` / `free` / `mw_alloc` / `mw_free` and the Mojo runtime's aligned alloc) is
-  serialized by one spin lock, compiled only under `__wasm_atomics__`. Nothing else in the runtime is made
+* `runtime.c`'s allocator (`malloc` / `free` / `mw_alloc` / `mw_free` and the Mojo runtime's aligned alloc): an
+  instance in the worker pool (and the instance that called `rt_pool_start`) allocates from its own bins and its own
+  1 MiB chunks of the heap, found through a per-instance wasm global, and takes the lock only to cut a chunk; any other
+  instance shares one set of bins behind a spin lock. Compiled only under `__wasm_atomics__`. Nothing else in the runtime is made
   thread-safe (`errno` and stdio are shared), so `--threads --host wasi` is refused, as is `--target native`.
 
 The host creates the memory and passes it to every instance; `initial` must be at least the module's declared
@@ -137,8 +140,79 @@ support yet.
 In a browser, `SharedArrayBuffer` (and so a shared `WebAssembly.Memory`) needs cross-origin isolation: serve the page
 with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` (check
 `crossOriginIsolated`). The main thread may not `Atomics.wait`, so it must spin (or poll) for the Workers, or run its
-share of the work loop itself. `host.mjs` and `wasmtime_host.py` read `exports.memory` and do not instantiate threads
-builds yet; instantiate them as above.
+share of the work loop itself. `wasmtime_host.py` reads `exports.memory` and does not instantiate threads builds; `host.mjs` does (next section).
+
+### Worker pool (`rt_parallel_for`)
+
+`runtime.c` exports `rt_parallel_for(n, task, data)`: it calls the C function `task(data, i)` once for every `i` in
+`[0, n)`. In a `--threads` build the items run on the calling instance and on a pool of other instances, one per
+Worker; in a default build it is a plain loop. This is the shape of ludens-core's `DISPATCH_HOST` (`scheduler/dispatch.mojo`:
+`host(ctx, n, task, data)`), so a Mojo app passes a 3-line wrapper that calls it:
+
+```mojo
+def wasm_parallel_for(ctx: Optional[Opaque], n: Int64, task: TaskFn, data: Opaque) abi("C"):
+    external_call["rt_parallel_for", NoneType](n, task, data)
+# Dispatch.from_host(wasm_parallel_for, None)
+```
+
+`tests/threads_kernel.mojo` (`threads_parallel_fill`) calls it directly. Keep the task value alive across the call:
+Mojo ends a local's lifetime at its last use, and taking its address is not a use that lasts (the fixture reads a
+field after the call; `dispatch_for` takes the task as `mut`, which keeps the caller's value).
+
+Host side, `host.mjs`:
+
+```js
+const rt = await instantiate(bytes, { threads: 3, serial: defaultBuildBytes });  // 3 Workers + the calling thread
+rt.exports.app_step(...);       // rt_parallel_for inside runs on 4 threads
+await rt.stopWorkers();
+```
+
+`instantiate` sees the memory import, creates the shared memory64 (initial pages from the module's import), calls
+`rt_pool_start(N)`, starts N Workers (`ludens_wasm_rt/threads_worker.mjs`, node `worker_threads` or a browser module
+Worker), gives each a 1 MiB stack from `mw_alloc` (`stackBytes`), and waits until `rt_pool_ready()` is N. Each Worker
+sits in `rt_worker_run()`: it spins, then waits with `memory.atomic.wait32` for the next job. Without shared memory
+(no `SharedArrayBuffer`, or a page that is not cross-origin isolated), `serial` (a default build of the same app) is
+loaded instead and `rt.threads` is 0; without `serial` it throws and says so. A Worker has the runtime's imports only:
+`host_write` lines go to the main thread, any library import (WebGPU, audio) throws, so a task must not reach them.
+
+Rules of `rt_parallel_for`: one job at a time; items must write disjoint memory (the order and the thread of each item
+vary); the call returns after every Worker has left the job. A call from inside a task, from a Worker, or while
+another instance runs a job runs serially on its own thread. With fewer than N Workers joined it runs serially too.
+
+Measured (`pixi run test-threads`, node 24, 4-core container, `threads_parallel_fill` of 3000 values in items of 16,
+median of 5; `threads_small_jobs`: 2000 jobs of 64 trivial items):
+
+| Workers (+ caller) | 3000 values | one 64-item job |
+|---:|---:|---:|
+| none (default build) | 10.36 ms | 0.28 us |
+| 0 (threads build, pool not used) | 10.38 ms | 0.28 us |
+| 1 | 5.42 ms (1.92x) | 8.6–9.0 us |
+| 2 | 3.73–3.81 ms (2.7x) | 7.6–8.2 us |
+| 3 | 3.00–3.13 ms (3.4x) | 8.1–8.8 us |
+| 4 (5 threads on 4 cores) | 3.01–3.05 ms | 26.1–26.5 us |
+
+Every run gave the same bits as one instance. A job costs about 8 us more than a loop when the threads have their own
+cores, so hand the pool work in pieces of tens of microseconds or more, and start at most one Worker fewer than the
+cores (`navigator.hardwareConcurrency - 1`).
+
+ludens-core's parallel solver on the pool (ludens-engine `app/bench_pool.mojo`: n boxes on a floor, `cfg.parallel` and
+`cfg.parallel_collision` on, `Dispatch.from_host` over `rt_parallel_for`; median physics ms per frame, 3 runs, node 24
+against the native build with `Dispatch.parallel()`, same 4-core container). Every row, wasm and native, gives the same
+pose hash (1e3: `5769713881174860646`, 1e4: `14657788280046406089`):
+
+| threads | wasm64, 1e3 boxes | native, 1e3 | wasm64, 1e4 boxes | native, 1e4 |
+|---:|---:|---:|---:|---:|
+| 1 (serial dispatcher) | 18.1–19.2 | 16.7–16.8 | 185–197 | 170–174 |
+| 2 (1 Worker) | 17.9–18.6 | 12.2–14.7 | 177–183 | 100–109 |
+| 3 (2 Workers) | 13.7–15.1 | | 137–154 | |
+| 4 (3 Workers) | 10.7–11.2 | 8.1–8.8 | 108–113 | 68–84 |
+
+In headless Chromium 158 (`tests/threads_browser.mjs`, part of `pixi run test-threads` where Playwright is installed),
+a cross-origin-isolated page runs the 3000-value fill on 2 module Workers in 4.9 ms with the same bits, and a page
+without COOP / COEP loads the `serial` module (11.9 ms, same bits).
+
+With one shared lock around the allocator the same runs got slower with every Worker (1e4: 196 ms alone, 216 / 328 /
+496 ms with 1 / 2 / 3 Workers): the solver allocates about 100,000 blocks per frame. Per-Worker bins fixed that.
 
 `pixi run test-threads` builds `tests/threads_kernel.mojo` with `--threads` and runs it (`tests/threads_run.mjs`) on
 the main instance alone, on 1 Worker and on 2 Workers sharing the memory: every value is bit-identical to the

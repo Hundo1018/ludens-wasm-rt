@@ -40,7 +40,7 @@ requirements:
 tests:
   - script:
       - ludens-wasm-build --help
-      - python -c "import ludens_wasm_rt, pathlib; p = pathlib.Path(ludens_wasm_rt.__file__).parent; assert (p / 'host.mjs').is_file() and (p / 'runtime.c').is_file() and (p / 'libc' / 'musl' / 'src' / 'math' / 'fma.c').is_file()"
+      - python -c "import ludens_wasm_rt, pathlib; p = pathlib.Path(ludens_wasm_rt.__file__).parent; assert (p / 'host.mjs').is_file() and (p / 'threads_worker.mjs').is_file() and (p / 'runtime.c').is_file() and (p / 'libc' / 'musl' / 'src' / 'math' / 'fma.c').is_file()"
 
 about:
   homepage: https://github.com/Hundo1018/ludens-wasm-rt
