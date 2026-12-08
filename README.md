@@ -145,7 +145,8 @@ a native reference build and the wasm64 build come from one manifest.
 
 ## Runtime and libc (`runtime.c`, `libc/`)
 
-* vendored musl subset (MIT, `libc/musl/COPYRIGHT`): math, string, ctype. No emsdk needed.
+* vendored musl subset (MIT, `libc/musl/COPYRIGHT`): math, string, ctype. No emsdk needed. A shipped module needs
+  musl's notice beside it (`ludens_wasm_rt.MUSL_COPYRIGHT`); every vendored file and its license is in `THIRD_PARTY.md`.
 * `write` → `host_write(fd, ptr, len)`, `clock_gettime` → `host_now_ns()`, `abort` → `host_write` + trap.
 * `mw_alloc(size, align)` / `mw_free(ptr)` exported (wrap `KGEN_CompilerRT_AlignedAlloc`).
 * Math is always compiled into the module from musl, including `fma` / `fmaf` (software, correctly rounded). `--math
