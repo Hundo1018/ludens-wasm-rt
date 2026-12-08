@@ -76,7 +76,7 @@ without it), checked on `hello_kernel` built with `--debug line-tables`:
 | single steps | 413, 415, 417, 420, 422, 424: one wasm instruction each, not one source line |
 | those offsets through `llvm-symbolizer --obj=module.wasm OFFSET` | `hello_kernel.mojo:8:23`, `8:23`, `8:23`, `8:34`, `8:34`, `8:11` |
 
-So V8 finds the DWARF of a memory64 module, and the offsets Chromium prints (`wasm-function[i]:0x10f`, which are
+So V8 finds the DWARF of a memory64 module, and the offsets Chromium prints (`wasm-function[i]:0x19d`, which are
 module byte offsets) map to `.mojo` file:line with `llvm-symbolizer --obj` directly, with no arithmetic. Without
 an extension DevTools shows the disassembly and steps by instruction.
 
