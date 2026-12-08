@@ -65,6 +65,47 @@ functions exist in only one; exit status 1 when the code or type section differs
 
 The `name` section (function names for profilers and traces) is always present; `--debug` is not needed for it.
 
+In the browser (`pixi run test-devtools`: headless Chromium 158 through the DevTools protocol, Playwright; skipped
+without it), checked on `hello_kernel` built with `--debug line-tables`:
+
+| what | result |
+|---|---|
+| V8's `Debugger.scriptParsed` for the wasm64 module | `debugSymbols: [{type: "EmbeddedDWARF"}]`; a release build reports none |
+| `codeOffset` it reports | 303, the file offset of the code section body, where DWARF addresses start |
+| breakpoint by module byte offset (411, the first row of line 8) | pauses in `$hello_kernel` (name section) at 413, the next instruction |
+| single steps | 413, 415, 417, 420, 422, 424: one wasm instruction each, not one source line |
+| those offsets through `llvm-symbolizer --obj=module.wasm OFFSET` | `hello_kernel.mojo:8:23`, `8:23`, `8:23`, `8:34`, `8:34`, `8:11` |
+
+So V8 finds the DWARF of a memory64 module, and the offsets Chromium prints (`wasm-function[i]:0x19d`, which are
+module byte offsets) map to `.mojo` file:line with `llvm-symbolizer --obj` directly, with no arithmetic. Without
+an extension DevTools shows the disassembly and steps by instruction.
+
+With Chrome's "C/C++ DevTools Support (DWARF)" extension (`pixi run test-devtools-ext`, given
+`LUDENS_DWARF_EXT=<unpacked extension dir>`; the extension is not in this repo and the test skips without it).
+The test runs the extension's symbol worker through the RPC DevTools uses and pauses the module, which runs in a
+second page through the DevTools protocol. It does not drive the DevTools UI. Measured with extension
+0.2.5854.1, Chromium 158:
+
+| query | `--debug line-tables` / `full` (DW_LANG_Mojo) | `full` with DW_AT_language set to C11 | C control, wasm32 and wasm64 |
+|---|---|---|---|
+| source files | 19 (`hello_kernel.mojo` and 18 stdlib files) | same | 1 |
+| lines with code in `hello_kernel.mojo` | 4, 6, 7, 8 | same | – |
+| address of line 8's first row -> source | line 8 | line 8 | line 5 of `k.c` |
+| line 8 -> addresses | line-tables 108–157, 245–264; full 113–162, 250–269 | same as full | 35–54 |
+| breakpoint on line 8 | pauses in `$hello_kernel` at 110 / 115, mapped to line 8 | same | pauses, line 5 |
+| function name at that address | none | `hello_kernel` | `hello_kernel` |
+| variables in scope | none | `n`, `t`, with an empty type | `i`, `n`, `t` (`int`) |
+| evaluate `n` while paused | – | error: undeclared identifier | 100 on both |
+
+So the extension handles wasm64: source files, line tables and breakpoints by source line all work on a Mojo
+module, and on the C control wasm64 gives the same function name and variable value as wasm32. One wasm64
+difference: locals are listed with scope `GLOBAL`, not `LOCAL`. Function names and variables of a Mojo module do not
+show, because of the compile unit's language, `DW_LANG_Mojo` (0x33). With the language rewritten to C11 the names
+appear, but the values still do not evaluate, because the types are Mojo's (`kgen.dtype.si32[1]`), not C types. In
+the DevTools UI this means a source view with line breakpoints and the wasm locals (`$var0`, ...), but no Mojo
+variables. Firefox is not checked. For crash stacks, map the printed offsets with `llvm-symbolizer`, or ship a source
+map (ludens-engine `scripts/wasm_sourcemap.py`).
+
 ## wasm-opt (`--wasm-opt LEVEL`, Binaryen)
 
 `--wasm-opt O1|O2|O3|O4|Os|Oz` runs Binaryen's `wasm-opt -LEVEL -g` on the linked module before the audits (`-g` keeps
@@ -313,7 +354,8 @@ pixi run selftest
 
 Builds the fixtures in `tests/` with the real driver and checks them under node, wasmtime and natively: hello kernel,
 1e6-sample bit parity of `sinf` / `cosf` / `fmaf` / `fma` between wasm (node, wasmtime) and native, host.mjs and
-re-entry, fnptr probe, both audits, the WASI host, and `--target native`. `pixi run test-threads` checks the
+re-entry, fnptr probe, both audits, the WASI host, and `--target native`. `pixi run test-devtools` checks what
+Chromium's debugger sees of a line-tables build, `pixi run test-devtools-ext` what the DWARF extension sees (Debug info). `pixi run test-threads` checks the
 `--threads` build on node Workers (see Threads); `pixi run test-unit` the checks that need no Mojo.
 
 ## Packaging
