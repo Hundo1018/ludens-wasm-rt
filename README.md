@@ -71,9 +71,9 @@ without it), checked on `hello_kernel` built with `--debug line-tables`:
 | what | result |
 |---|---|
 | V8's `Debugger.scriptParsed` for the wasm64 module | `debugSymbols: [{type: "EmbeddedDWARF"}]`; a release build reports none |
-| `codeOffset` it reports | 161, the file offset of the code section body, where DWARF addresses start |
-| breakpoint by module byte offset (269, the first row of line 8) | pauses in `$hello_kernel` (name section) at 271, the next instruction |
-| single steps | 271, 273, 275, 278, 280, 282: one wasm instruction each, not one source line |
+| `codeOffset` it reports | 303, the file offset of the code section body, where DWARF addresses start |
+| breakpoint by module byte offset (411, the first row of line 8) | pauses in `$hello_kernel` (name section) at 413, the next instruction |
+| single steps | 413, 415, 417, 420, 422, 424: one wasm instruction each, not one source line |
 | those offsets through `llvm-symbolizer --obj=module.wasm OFFSET` | `hello_kernel.mojo:8:23`, `8:23`, `8:23`, `8:34`, `8:34`, `8:11` |
 
 So V8 finds the DWARF of a memory64 module, and the offsets Chromium prints (`wasm-function[i]:0x10f`, which are
