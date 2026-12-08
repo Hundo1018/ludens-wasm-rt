@@ -103,3 +103,21 @@ def sections(data: bytes) -> list[tuple[int, str, bytes]]:
         out.append((sec, name, data[start:end]))
         r.pos = end
     return out
+
+
+def function_names(data: bytes) -> dict[int, str]:
+    """Function index -> name, from the `name` custom section (subsection 1); {} if the module has none."""
+    for sec, name, payload in sections(data):
+        if sec == 0 and name == "name":
+            r = _Reader(payload)
+            while r.pos < len(payload):
+                sub, size = r.byte(), r.u32()
+                end = r.pos + size
+                if sub == 1:
+                    out = {}
+                    for _ in range(r.u32()):
+                        idx = r.u32()
+                        out[idx] = r.name()
+                    return out
+                r.pos = end
+    return {}

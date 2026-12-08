@@ -14,8 +14,9 @@ section is an interface); this page says where to look.
 | Checks every build runs (declares, signatures) | "Gates" | `ludens_wasm_rt/audit.py` |
 | Run a module in JS / Python | "JS host", "Python host" | `ludens_wasm_rt/host.mjs`, `ludens_wasm_rt/wasmtime_host.py` |
 | Native against wasm64 numbers | "Native-vs-wasm64 parity" | `ludens_wasm_rt/parity.py` |
-| Shared memory and threads | "Threads" | `--threads` in `build_wasm.py` |
-| DWARF line tables, and what Chromium sees of them | "Debug info" | `--debug` in `build_wasm.py`, `tests/test_devtools_dwarf.py`, `tests/test_devtools_extension.py` |
+| Binaryen wasm-opt: flag and how to measure it | "wasm-opt" | `--wasm-opt` in `build_wasm.py`, `ludens_wasm_rt/wasm_opt_eval.py` |
+| Shared memory and threads, the worker pool | "Threads", "Worker pool" | `--threads` in `build_wasm.py`, `rt_parallel_for` in `runtime.c`, `host.mjs`, `threads_worker.mjs` |
+| DWARF line tables, comparing two builds, what Chromium and the DWARF extension see | "Debug info" | `--debug` in `build_wasm.py`, `ludens_wasm_rt/moddiff.py`, `tests/test_devtools_dwarf.py`, `tests/test_devtools_extension.py` |
 
 ## Rules
 

@@ -40,12 +40,14 @@ requirements:
 tests:
   - script:
       - ludens-wasm-build --help
-      - python -c "import ludens_wasm_rt, pathlib; p = pathlib.Path(ludens_wasm_rt.__file__).parent; assert (p / 'host.mjs').is_file() and (p / 'runtime.c').is_file() and (p / 'libc' / 'musl' / 'src' / 'math' / 'fma.c').is_file()"
+      - python -c "import ludens_wasm_rt, pathlib; p = pathlib.Path(ludens_wasm_rt.__file__).parent; assert (p / 'host.mjs').is_file() and (p / 'threads_worker.mjs').is_file() and (p / 'runtime.c').is_file() and (p / 'libc' / 'musl' / 'src' / 'math' / 'fma.c').is_file()"
 
 about:
   homepage: https://github.com/Hundo1018/ludens-wasm-rt
-  license: Apache-2.0 AND MIT
+  license: Apache-2.0 AND MIT AND (MIT OR NCSA)
   license_file:
     - LICENSE
     - ludens_wasm_rt/libc/musl/COPYRIGHT
+    - ludens_wasm_rt/libc/sysroot/LICENSE.emscripten
+    - ludens_wasm_rt/libc/sysroot/LICENSE.wasi-libc
   summary: Build Mojo libraries to wasm64 (LLVM retarget, minimal libc, JS host)
