@@ -46,6 +46,24 @@ those of the release build. The cost is size: the 1,263-byte `hello_kernel` modu
 
 The `name` section (function names for profilers and traces) is always present; `--debug` is not needed for it.
 
+In the browser (`pixi run test-devtools`: headless Chromium 158 through the DevTools protocol, Playwright; skipped
+without it), checked on `hello_kernel` built with `--debug line-tables`:
+
+| what | result |
+|---|---|
+| V8's `Debugger.scriptParsed` for the wasm64 module | `debugSymbols: [{type: "EmbeddedDWARF"}]`; a release build reports none |
+| `codeOffset` it reports | 161, the file offset of the code section body, where DWARF addresses start |
+| breakpoint by module byte offset (269, the first row of line 8) | pauses in `$hello_kernel` (name section) at 271, the next instruction |
+| single steps | 271, 273, 275, 278, 280, 282: one wasm instruction each, not one source line |
+| those offsets through `llvm-symbolizer --obj=module.wasm OFFSET` | `hello_kernel.mojo:8:23`, `8:23`, `8:23`, `8:34`, `8:34`, `8:11` |
+
+So V8 finds the DWARF of a memory64 module, and the offsets Chromium prints (`wasm-function[i]:0x10f`, which are
+module byte offsets) map to `.mojo` file:line with `llvm-symbolizer --obj` directly, with no arithmetic. Without
+an extension DevTools shows the disassembly and steps by instruction. Not checked here: the "C/C++ DevTools Support
+(DWARF)" extension's source view and line stepping (it needs the DevTools UI with the extension installed), and
+Firefox. For crash stacks without either, map the printed offsets with `llvm-symbolizer`, or ship a source map
+(ludens-engine `scripts/wasm_sourcemap.py`).
+
 ## Threads (`--threads`, shared memory)
 
 `--threads` builds a module that several instances can run at once on one shared memory, one instance per Worker
@@ -189,7 +207,8 @@ pixi run selftest
 
 Builds the fixtures in `tests/` with the real driver and checks them under node, wasmtime and natively: hello kernel,
 1e6-sample bit parity of `sinf` / `cosf` / `fmaf` / `fma` between wasm (node, wasmtime) and native, host.mjs and
-re-entry, fnptr probe, both audits, the WASI host, and `--target native`. `pixi run test-threads` checks the
+re-entry, fnptr probe, both audits, the WASI host, and `--target native`. `pixi run test-devtools` checks what
+Chromium's debugger sees of a line-tables build (Debug info). `pixi run test-threads` checks the
 `--threads` build on node Workers (see Threads); `pixi run test-unit` the checks that need no Mojo.
 
 ## Packaging
