@@ -14,7 +14,7 @@ Agents: [AGENT.md](AGENT.md) maps each task to the section below and lists the r
 
 ```
 python3 -m ludens_wasm_rt.build_wasm [--lib path/to/lib]... entry.mojo [-I dir] -o out.wasm --export 'web_*'
-    [--math musl|host] [--host js|wasi] [--target wasm64|native] [--debug none|line-tables|full] [--threads]
+    [--math musl|host] [--host js|wasi] [--target wasm64|native] [--debug none|line-tables|full] [--threads] [--wasm-opt LEVEL]
 ```
 
 Pipeline: `mojo build --emit llvm --target-cpu x86-64` → `retarget.py` (wasm64 triple/datalayout, x86 attrs
@@ -45,6 +45,36 @@ those of the release build. The cost is size: the 1,263-byte `hello_kernel` modu
 `114d7d0b…` without, `a9f89a3e…` with), so do not compare its hashes with a release build. The driver says so when it is used.
 
 The `name` section (function names for profilers and traces) is always present; `--debug` is not needed for it.
+
+## wasm-opt (`--wasm-opt LEVEL`, Binaryen)
+
+`--wasm-opt O1|O2|O3|O4|Os|Oz` runs Binaryen's `wasm-opt -LEVEL -g` on the linked module before the audits (`-g` keeps
+the `name` section). Off by default. The tool is `wasm-opt` on `PATH` (`binaryen` is in this repo's `pixi.toml`; a
+consumer adds it to its wasm feature) or `LUDENS_WASM_OPT`. It is refused with `--debug`, because Binaryen does not keep
+the line tables exact.
+
+Bit identity was measured, not assumed (Binaryen 121, ludens-engine `d3a110e` built with this driver; node 24, 4-core
+container, median of 5 runs; `python -m ludens_wasm_rt.wasm_opt_eval`). Every level left every result equal:
+
+| module | checked values | none: bytes / code | best size: level, bytes / code | time, base -> each level |
+|---|---|---|---|---|
+| `app/parity.mojo` | world hash, PCM hash, contacts (240 frames) | 1,258,180 / 1,099,348 | Os: 1,045,755 / 997,967 | (no timing) |
+| `app/bench.mojo` (B3) | pose hash, 1e3 and 1e4 bodies | 803,919 / 710,267 | O1: 677,380 / 673,240 | 1e3: 15.55 ms, 1.00–1.03x; 1e4: 162.2 ms, 0.99–1.02x |
+| `app/main.mojo` (the game, `scripts/game_node.mjs`) | mesh hash, game hash, audio RMS | 4,138,019 / 2,683,031 | Os: 2,685,204 / 2,417,321 | frame avg 24.3 us, 0.94x (O4) – 1.04x (Oz) |
+
+The total drops more than the code because the base module also carries the `name` section, which the evaluation
+runs did not keep (`--keep-names` keeps it; the driver flag always does). Code shrinks 3–10 %; speed under node moves by at most
+7 % either way (game segments) and stays within 3 % for B3, so the flag is for size, not speed. `tests/selftest.py` builds
+`hello_kernel` with `O3` and `math_kernel` with `O3` and `Os`, and checks the 1e6-sample `sinf` / `cosf` / `fmaf` / `fma`
+outputs equal the unoptimized module's byte for byte; a `--threads` build with `O3` passes `tests/threads_run.mjs`.
+
+To measure a module of your own:
+
+```
+python -m ludens_wasm_rt.wasm_opt_eval build/app.wasm --run 'python3 my_runs.py {wasm}' --levels O2,O3,Os --reps 5
+```
+
+The run command's last stdout line is `{"check": {...}, "time": {...}}`; `check` values must stay equal (exit 1 otherwise).
 
 ## Threads (`--threads`, shared memory)
 

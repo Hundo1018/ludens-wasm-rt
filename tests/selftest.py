@@ -103,6 +103,7 @@ def main() -> int:
           f"libwasmrt_math.a exports only wrt_sinf / wrt_cosf and needs nothing: {syms} U={und}")
     if math_wasm:
         math_parity(math_wasm, lib)
+        wasm_opt_checks(math_wasm, expected)
 
     # ---- A4: host.mjs ------------------------------------------------------------------------------------
     echo = build("echo", "hello_kernel.mojo", "--lib", str(TESTS / "fixtures/echo"), "--export", "echo_*", out="echo.wasm")
@@ -222,6 +223,30 @@ def math_parity(math_wasm: Path, lib: Path) -> None:
             same = a[off:off + size] == b[off:off + size]
             check(same, f"{fn} over {n:,} samples: {label} == native bit for bit"
                         + ("" if same else f" ({sum(x != y for x, y in zip(a[off:off+size], b[off:off+size]))} bytes differ)"))
+
+
+def wasm_opt_checks(math_wasm: Path, expected: str) -> None:
+    """--wasm-opt (#12): the optimized hello_kernel and math_kernel give the same bits as the unoptimized ones."""
+    if not shutil.which("wasm-opt"):
+        check(False, "--wasm-opt: wasm-opt (binaryen) on PATH")
+        return
+    hello = build("hello_opt", "hello_kernel.mojo", "--export", "hello_kernel", "--wasm-opt", "O3", out="opt/hello.wasm")
+    if hello:
+        check(str(Rt(hello).call("hello_kernel", 100)) == expected, "--wasm-opt O3: hello_kernel(100) unchanged")
+    base = (BUILD / "math_node.bin").read_bytes()
+    for level in ("O3", "Os"):
+        opt = build(f"math_opt_{level}", "math_kernel.mojo", "--export", "k_*", "--wasm-opt", level,
+                    out=f"opt/math_{level}.wasm")
+        if not opt:
+            continue
+        out = BUILD / f"opt/math_node_{level}.bin"
+        res = node(TESTS / "math_run.mjs", opt, BUILD / "math_in.bin", out)
+        check(res.returncode == 0 and out.read_bytes() == base,
+              f"--wasm-opt {level}: sinf / cosf / fmaf / fma over {SAMPLES:,} samples equal the unoptimized module "
+              f"({math_wasm.stat().st_size:,} -> {opt.stat().st_size:,} bytes)")
+    proc = driver([str(TESTS / "hello_kernel.mojo"), "--export", "hello_kernel", "--wasm-opt", "O3", "--debug",
+                   "line-tables", "-o", str(BUILD / "opt/refused.wasm")], expect_ok=False)
+    check(proc.returncode != 0 and "--wasm-opt with --debug" in proc.stderr, "--wasm-opt with --debug is refused")
 
 
 def failure_report_check() -> None:
