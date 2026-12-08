@@ -110,6 +110,22 @@ def main() -> int:
               "no SharedArrayBuffer: `serial` module loaded, same bits")
         check(bool(nsab["error"]) and "shared memory" in nsab["error"],
               "no SharedArrayBuffer and no `serial`: instantiate() says why")
+
+        # ---- the same in headless Chromium: module Workers, a cross-origin-isolated page and a plain one ----
+        shutil.copy(serial, Path(tmp) / "threads.serial.wasm")
+        res = subprocess.run(["node", str(TESTS / "threads_browser.mjs"), str(wasm), str(ITEMS), "2"],
+                             cwd=ROOT, capture_output=True, text=True, timeout=300)
+        if res.returncode == 2:
+            print("SKIP browser: Playwright not found (node: require('playwright'))")
+        else:
+            check(res.returncode == 0, f"node threads_browser.mjs exits 0{'' if res.returncode == 0 else ': ' + res.stderr[-800:]}")
+            b = json.loads(res.stdout.strip().splitlines()[-1])
+            iso, plain = b["isolated"], b["plain"]
+            print(f"  Chromium {iso.get('version')}: isolated {iso.get('ms', 0):.2f} ms on 2 Workers, plain {plain.get('ms', 0):.2f} ms")
+            check(iso.get("isolated") and iso.get("shared") and iso.get("threads") == 2 and iso.get("jobs") == 1
+                  and iso.get("differing") == 0, f"Chromium, cross-origin isolated: 2 module Workers, same bits {iso}")
+            check(not plain.get("isolated") and not plain.get("shared") and plain.get("threads") == 0
+                  and plain.get("differing") == 0, f"Chromium without COOP / COEP: the serial module, same bits {plain}")
     print(f"test_threads: {'FAIL' if failures else 'PASS'}")
     return 1 if failures else 0
 

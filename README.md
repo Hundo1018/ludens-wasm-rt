@@ -158,6 +158,10 @@ pose hash (1e3: `5769713881174860646`, 1e4: `14657788280046406089`):
 | 3 (2 Workers) | 13.7–15.1 | | 137–154 | |
 | 4 (3 Workers) | 10.7–11.2 | 8.1–8.8 | 108–113 | 68–84 |
 
+In headless Chromium 158 (`tests/threads_browser.mjs`, part of `pixi run test-threads` where Playwright is installed),
+a cross-origin-isolated page runs the 3000-value fill on 2 module Workers in 4.9 ms with the same bits, and a page
+without COOP / COEP loads the `serial` module (11.9 ms, same bits).
+
 With one shared lock around the allocator the same runs got slower with every Worker (1e4: 196 ms alone, 216 / 328 /
 496 ms with 1 / 2 / 3 Workers): the solver allocates about 100,000 blocks per frame. Per-Worker bins fixed that.
 
