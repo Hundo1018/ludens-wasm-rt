@@ -8,9 +8,9 @@ platforms = ["linux-64", "osx-arm64"]
 [dependencies]
 rattler-build = "*"
 python = ">=3.11"
-clang = "23.1.4.*"
-lld = "23.1.4.*"
-llvm-tools = "23.1.4.*"
+clang = "23.1.7.*"
+lld = "23.1.7.*"
+llvm-tools = "23.1.7.*"
 nodejs = "24.*"
 wasmtime-py = ">=50"
 # Binaryen for `build_wasm --wasm-opt` and `wasm_opt_eval` (#12); the driver only needs it when the flag is given.
