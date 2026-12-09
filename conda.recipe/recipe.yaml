@@ -9,7 +9,7 @@
 # For a channel submission replace `path` with a git source pinned to a full commit SHA.
 context:
   version: "0.1.0"
-  llvm_version: "23.1.4"
+  llvm_version: "23.1.7"
 
 package:
   name: ludens-wasm-rt

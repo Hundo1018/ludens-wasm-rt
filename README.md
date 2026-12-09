@@ -22,7 +22,7 @@ removed, MXCSR intrinsics stubbed) → `opt -O3` → `llc` → `clang` for every
 `runtime.c` → `wasm-ld -mwasm64 --export-table`. Only `wasm64` is supported: Mojo can lower 32-bit pointers, but
 `opt -O3` output then traps (measured).
 
-Toolchain (pinned in `pixi.toml`): LLVM 23.1.4 (`clang`, `llc`, `opt`, `wasm-ld`, `llvm-nm` must share a major
+Toolchain (pinned in `pixi.toml`): LLVM 23.1.7 (`clang`, `llc`, `opt`, `wasm-ld`, `llvm-nm` must share a major
 version, or `call_indirect` types disagree), Node ≥ 24 (memory64 / table64), wasmtime ≥ 50 (optional).
 Feature set: `+tail-call,+simd128,+bulk-memory,+nontrapping-fptoint,+sign-ext,+mutable-globals`, given to both `opt`
 and `llc` (`-mattr`; retarget.py strips the IR's own target-features, so `opt` vectorizes only with it), and

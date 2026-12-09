@@ -24,7 +24,7 @@ section is an interface); this page says where to look.
   needs is a general option here, named for what it does.
 - Only wasm64. Bit-identity with the native x86-64 build matters more than speed: relaxed-simd stays off (FMA
   contraction changes results), the Mojo flag is `--target-cpu x86-64` (no FMA).
-- The toolchain is pinned in `pixi.toml` (LLVM 23.1.4: `clang`, `llc`, `opt`, `wasm-ld`, `llvm-nm` share one major
+- The toolchain is pinned in `pixi.toml` (LLVM 23.1.7: `clang`, `llc`, `opt`, `wasm-ld`, `llvm-nm` share one major
   version). A pin change reruns every test.
 - Tests: `pixi run test-unit`, `pixi run selftest`, `pixi run test-threads` (CI runs the three). Report measured sizes
   and hashes, not "works".
