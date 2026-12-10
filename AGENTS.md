@@ -1,4 +1,4 @@
-# AGENT.md
+# AGENTS.md
 
 Instructions for an agent (or a person) working on ludens-wasm-rt: the build driver and runtime that turn a Mojo
 package into one wasm64 module. `CLAUDE.md` only imports this file. `README.md` is the full reference (one file, every
@@ -30,4 +30,4 @@ section is an interface); this page says where to look.
   and hashes, not "works".
 - Commits: Conventional Commits (`feat(build): ...`, `fix(host): ...`). Branches: `feature/<issue>-<topic>`.
 
-Game developers do not start here: ludens-engine's `AGENT.md` covers making a game; this repo is its build tool.
+Game developers do not start here: ludens-engine's `AGENTS.md` covers making a game; this repo is its build tool.
