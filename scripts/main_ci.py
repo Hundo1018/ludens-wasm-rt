@@ -22,6 +22,7 @@ three main commits in a row). Three ways in, all through `gh api`:
 import argparse
 import datetime
 import json
+import re
 import subprocess
 import sys
 import time
@@ -84,6 +85,22 @@ def issue_title(workflow):
     return f"main CI red: {workflow}"
 
 
+def named_failures(texts):
+    """Job names an issue recorded as failed ("failed: a, b" lines in its body and comments)."""
+    names = set()
+    for t in texts:
+        for m in re.finditer(r"failed: ([^\n`]+)", t or ""):
+            names |= {n.strip() for n in m.group(1).split(", ") if n.strip()}
+    return names
+
+
+def unverified(names, jobs):
+    """Failed job names that did not pass in this run (skipped, missing or not a success): a green
+    run that skipped them (a push that does not run the macOS job, say) does not show they are fixed."""
+    passed = {j["name"] for j in jobs if j.get("conclusion") == "success"}
+    return sorted(n for n in names if n not in passed)
+
+
 def selftest():
     def run(i, name, concl, t, event="push", branch="main", status="completed"):
         return {"id": i, "name": name, "conclusion": concl, "created_at": t, "event": event, "head_branch": branch,
@@ -111,6 +128,14 @@ def selftest():
                         {"name": "fresh", "conclusion": "success"}])
     check(f == ["build the page"] and d == ["deploy to GitHub Pages"], "failed jobs and the skipped deploy are named")
     check("cancelled" not in BAD, "a cancelled run (superseded) is not red")
+    names = named_failures(["```\nci failure at 5beb526 ...\n      failed: portability (macos-15)\n```",
+                            "x\n      failed: gate, checks\n      deploy skipped: d"])
+    check(names == {"portability (macos-15)", "gate", "checks"}, "failed job names are read from issue texts")
+    push = [{"name": "gate", "conclusion": "success"}, {"name": "checks", "conclusion": "success"},
+            {"name": "portability (macos-15)", "conclusion": "skipped"}]
+    check(unverified(names, push) == ["portability (macos-15)"], "a green run that skipped the failed job keeps the issue open")
+    check(unverified(names, push[:2] + [{"name": "portability (macos-15)", "conclusion": "success"}]) == [],
+          "the issue closes once every failed job passed")
     print("main_ci selftest:", "ok" if ok else "FAILED")
     return 0 if ok else 1
 
@@ -229,6 +254,12 @@ def on_run(a):
     issue = find_issue(a.slug, r["name"])
     if r["conclusion"] == "success":
         if issue:
+            texts = [issue.get("body") or ""] + [c["body"] for c in
+                                                 gh_json(f"repos/{a.slug}/issues/{issue['number']}/comments?per_page=100") or []]
+            left = unverified(named_failures(texts), run_jobs(a.slug, r["id"]))
+            if left:
+                print(f"#{issue['number']} stays open: {', '.join(left)} did not pass in this run")
+                return 0
             gh(f"repos/{a.slug}/issues/{issue['number']}/comments", "-X", "POST",
                "-f", f"body=Green again: {r['html_url']} ({r['head_sha'][:7]}, attempt {r.get('run_attempt', 1)}).")
             gh(f"repos/{a.slug}/issues/{issue['number']}", "-X", "PATCH", "-f", "state=closed")
