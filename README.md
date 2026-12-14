@@ -248,6 +248,48 @@ pose hash (1e3: `5769713881174860646`, 1e4: `14657788280046406089`):
 | 3 (2 Workers) | 13.7–15.1 | | 137–154 | |
 | 4 (3 Workers) | 10.7–11.2 | 8.1–8.8 | 108–113 | 68–84 |
 
+ludens-core's parallel narrowphase on the pool (ludens-engine `app/bench_collide_pool.mojo`, `pixi run -e wasm
+bench-collide-pool`; issue #10): core's `bench_collide_par` scenes (box piles; hulls, spheres and boxes on a 33 x 33
+heightfield), BVH broadphase, only `cfg.parallel_collision` handed to the dispatcher, the solver serial. The "stage"
+columns are the solver's `narrowphase` + `contact_prep` trace spans, the two stages the dispatcher fans out (built with
+`-D LUDENS_TRACE`); "step" is the whole step with the serial broadphase and solver. Milliseconds, median of 30 timed
+steps after 30, then the median of 3 runs, node 24 against the native build with `Dispatch.parallel()` capped at the
+same thread count, 4-core container (2026-12-14). Every row gives the same pose hash per scene (box piles 1024
+`14355733954350074575`, 4096 `4466027158620609693`; heightfield 1024 `15311930360597200047`, 4096
+`11746752898231652046`):
+
+| scene | N | contacts | threads | wasm64 stage | native stage | wasm / native | wasm64 step | native step |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| box piles | 1024 | 1024 | serial | 0.75 | 0.62 | 1.21 | 18.6 | 17.3 |
+| box piles | 1024 | 1024 | 1 (0 Workers) | 0.93 | 0.69 | 1.34 | 19.7 | 17.0 |
+| box piles | 1024 | 1024 | 2 (1 Worker) | 0.86 | 0.76 | 1.13 | 18.8 | 16.7 |
+| box piles | 1024 | 1024 | 4 (3 Workers) | 0.84 | 1.21 | 0.70 | 19.0 | 17.9 |
+| box piles | 1024 | 1024 | 8 (7 Workers, over 4 cores) | 0.87 | 1.29 | 0.67 | 19.3 | 18.7 |
+| box piles | 4096 | 4096 | serial | 3.21 | 2.73 | 1.18 | 77.1 | 71.3 |
+| box piles | 4096 | 4096 | 1 (0 Workers) | 4.25 | 3.14 | 1.35 | 80.2 | 69.4 |
+| box piles | 4096 | 4096 | 2 (1 Worker) | 3.94 | 2.79 | 1.41 | 80.6 | 70.9 |
+| box piles | 4096 | 4096 | 4 (3 Workers) | 2.86 | 3.16 | 0.90 | 79.2 | 72.2 |
+| box piles | 4096 | 4096 | 8 (7 Workers, over 4 cores) | 3.07 | 2.73 | 1.13 | 79.0 | 69.9 |
+| heightfield | 1024 | 2893 | serial | 13.02 | 8.87 | 1.47 | 33.6 | 26.9 |
+| heightfield | 1024 | 2893 | 1 (0 Workers) | 16.80 | 9.56 | 1.76 | 41.4 | 27.3 |
+| heightfield | 1024 | 2893 | 2 (1 Worker) | 7.13 | 7.33 | 0.97 | 27.6 | 25.6 |
+| heightfield | 1024 | 2893 | 4 (3 Workers) | 4.57 | 5.42 | 0.84 | 25.4 | 27.0 |
+| heightfield | 1024 | 2893 | 8 (7 Workers, over 4 cores) | 5.11 | 5.83 | 0.88 | 25.9 | 24.8 |
+| heightfield | 4096 | 15251 | serial | 89.75 | 71.26 | 1.26 | 207.4 | 181.5 |
+| heightfield | 4096 | 15251 | 1 (0 Workers) | 106.85 | 72.45 | 1.47 | 226.9 | 183.8 |
+| heightfield | 4096 | 15251 | 2 (1 Worker) | 49.33 | 54.21 | 0.91 | 173.6 | 169.3 |
+| heightfield | 4096 | 15251 | 4 (3 Workers) | 27.99 | 37.05 | 0.76 | 151.5 | 141.9 |
+| heightfield | 4096 | 15251 | 8 (7 Workers, over 4 cores) | 32.51 | 33.25 | 0.98 | 175.2 | 139.2 |
+
+The heightfield at 4096 bodies has 15,251 contacts of uneven cost: the wasm stage goes from 89.8 ms with the serial
+dispatcher to 28.0 ms on four threads (3.2x), native from 71.3 to 37.0 ms (1.9x), so with 3 Workers the wasm stage is
+faster than native's.
+Box piles are one cheap box-box pair per body: the stage is 0.6-4 ms of a 17-80 ms step, and the pool's hand-off costs
+about what it saves (native with 4 threads is slower than serial at 1024 boxes, 1.21 against 0.62 ms). One thread
+through the pool (a `--threads` build with no Worker) is 19-32 % slower than the serial dispatcher on the same build.
+The 8-thread rows run 8 threads on 4 cores, so they measure oversubscription, not 8 Workers; they need a machine with
+at least 8 cores.
+
 In headless Chromium 158 (`tests/threads_browser.mjs`, part of `pixi run test-threads` where Playwright is installed),
 a cross-origin-isolated page runs the 3000-value fill on 2 module Workers in 4.9 ms with the same bits, and a page
 without COOP / COEP loads the `serial` module (11.9 ms, same bits).
