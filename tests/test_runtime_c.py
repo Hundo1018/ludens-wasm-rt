@@ -39,6 +39,45 @@ unsigned long t_calloc_zeroed(void) {
 }
 /* a zero count or a zero size is not an overflow */
 unsigned long t_calloc_zero_args(void) { volatile size_t a = 0, b = 8; return calloc(a, b) != 0 && calloc(b, a) != 0; }
+
+/* Mojo's aligned alloc above 64 bytes (ludens-wasm-rt #36): every alignment 128..4096 and sizes 1..5000 come back
+   aligned, writable to the last byte without touching a neighbour, and freed blocks are reused (the heap top stops
+   moving once each size class has been freed once). */
+void* KGEN_CompilerRT_AlignedAlloc(size_t align, size_t size);
+void KGEN_CompilerRT_AlignedFree(void* p);
+unsigned long t_aligned_over_64(void) {
+    static const size_t sizes[] = {1, 63, 64, 65, 128, 1000, 5000};
+    for (size_t align = 128; align <= 4096; align <<= 1)
+        for (int k = 0; k < 7; k++) {
+            volatile size_t a = align, n = sizes[k];
+            unsigned char* p = KGEN_CompilerRT_AlignedAlloc(a, n);
+            unsigned char* q = KGEN_CompilerRT_AlignedAlloc(a, n);
+            if (!p || !q || ((size_t)p & (align - 1)) || ((size_t)q & (align - 1))) return 0;
+            memset(p, 0xAB, n);
+            memset(q, 0xCD, n);
+            for (size_t i = 0; i < n; i++) if (p[i] != 0xAB || q[i] != 0xCD) return 0;
+            KGEN_CompilerRT_AlignedFree(p);
+            KGEN_CompilerRT_AlignedFree(q);
+        }
+    return 1;
+}
+/* free then alloc of the same shape returns the same address (the block went back to its bin, not lost) */
+unsigned long t_aligned_reuse(void) {
+    volatile size_t a = 256, n = 3000;
+    void* p = KGEN_CompilerRT_AlignedAlloc(a, n);
+    KGEN_CompilerRT_AlignedFree(p);
+    void* q = KGEN_CompilerRT_AlignedAlloc(a, n);
+    KGEN_CompilerRT_AlignedFree(q);
+    return p == q;
+}
+/* alignments up to 64 still go straight to a block (no extra header) */
+unsigned long t_aligned_small(void) {
+    volatile size_t a = 64, n = 40;
+    unsigned char* p = KGEN_CompilerRT_AlignedAlloc(a, n);
+    int ok = p && !((size_t)p & 63);
+    KGEN_CompilerRT_AlignedFree(p);
+    return ok;
+}
 """
 
 RUN_MJS = """
@@ -48,7 +87,8 @@ const [hostPath, wasm] = process.argv.slice(2);
 const { instantiate } = await import(pathToFileURL(hostPath));
 const rt = await instantiate(readFileSync(wasm));
 let bad = 0;
-const expect = { t_calloc_wrap_2_62_x_8: 0n, t_calloc_wrap_max_x_2: 0n, t_calloc_zeroed: 1n, t_calloc_zero_args: 1n };
+const expect = { t_calloc_wrap_2_62_x_8: 0n, t_calloc_wrap_max_x_2: 0n, t_calloc_zeroed: 1n, t_calloc_zero_args: 1n,
+                 t_aligned_over_64: 1n, t_aligned_reuse: 1n, t_aligned_small: 1n };
 for (const [name, want] of Object.entries(expect)) {
   const got = BigInt(rt.exports[name]());
   console.log(`${got === want ? 'PASS' : 'FAIL'} ${name}${got === want ? '' : ' returned ' + got}`);
@@ -74,7 +114,8 @@ def main() -> int:
         wasm = d / "t.wasm"
         subprocess.run([build_wasm.tool("wasm-ld"), "-mwasm64", "--no-entry", "--export-memory", "--export-table",
                         "--allow-undefined", "--export=mw_alloc", "--export=mw_free", "--export=t_calloc_wrap_2_62_x_8", "--export=t_calloc_wrap_max_x_2",
-                        "--export=t_calloc_zeroed", "--export=t_calloc_zero_args", "--gc-sections", "--stack-first", "-z", "stack-size=1048576",
+                        "--export=t_calloc_zeroed", "--export=t_calloc_zero_args", "--export=t_aligned_over_64",
+                        "--export=t_aligned_reuse", "--export=t_aligned_small", "--gc-sections", "--stack-first", "-z", "stack-size=1048576",
                         *objs, "-o", str(wasm)], check=True)
         host = ROOT / "ludens_wasm_rt/host.mjs"
         try:
