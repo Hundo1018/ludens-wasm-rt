@@ -170,11 +170,26 @@ static void block_free(void* p) {
 
 static size_t block_size(void* p) { return (size_t)1 << (((Hdr*)p - 1)->cls); }
 
+/* Alignment above 64 (a Mojo SIMD[DType.float64, 16] field asks for 128): a block of size + align, the payload at the
+ * first align-aligned address at least 64 bytes into it, and a header before the payload whose cls is OVER_ALIGNED and
+ * whose next is the block. A block is 64-aligned and align is a power of two above 64, so that address lies 64..align
+ * bytes in and size bytes still fit. The alignment must be a power of two (as for aligned_alloc); anything else traps. */
+#define OVER_ALIGNED ((size_t)-1)
 void* KGEN_CompilerRT_AlignedAlloc(size_t align, size_t size) {
-    if (align > 64) __builtin_trap();
-    return block_alloc(size);
+    if (align <= 64) return block_alloc(size);
+    if (align & (align - 1)) __builtin_trap();
+    if (size > (size_t)-1 - align) __builtin_trap();
+    size_t raw = (size_t)block_alloc(size + align);
+    size_t payload = (raw + align) & ~(align - 1);
+    Hdr* h = (Hdr*)payload - 1;
+    h->cls = OVER_ALIGNED;
+    h->next = (Hdr*)raw;
+    return (void*)payload;
 }
-void KGEN_CompilerRT_AlignedFree(void* p) { block_free(p); }
+void KGEN_CompilerRT_AlignedFree(void* p) {
+    if (p && ((Hdr*)p - 1)->cls == OVER_ALIGNED) p = ((Hdr*)p - 1)->next;
+    block_free(p);
+}
 
 /* JS side (host.mjs str_in) puts strings into memory through these. */
 EXPORT("mw_alloc") void* mw_alloc(size_t size, size_t align) { return KGEN_CompilerRT_AlignedAlloc(align ? align : 1, size ? size : 1); }

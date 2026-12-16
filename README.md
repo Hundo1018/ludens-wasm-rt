@@ -336,6 +336,9 @@ a native reference build and the wasm64 build come from one manifest.
   musl's notice beside it (`ludens_wasm_rt.MUSL_COPYRIGHT`); every vendored file and its license is in `THIRD_PARTY.md`.
 * `write` → `host_write(fd, ptr, len)`, `clock_gettime` → `host_now_ns()`, `abort` → `host_write` + trap.
 * `mw_alloc(size, align)` / `mw_free(ptr)` exported (wrap `KGEN_CompilerRT_AlignedAlloc`).
+* Every block is 64-byte aligned. A larger power-of-two alignment (a Mojo `SIMD[DType.float64, 16]` field asks for
+  128) takes a block of `size + align` and returns an aligned address inside it; `KGEN_CompilerRT_AlignedFree`
+  frees that block. An alignment that is not a power of two traps.
 * Math is always compiled into the module from musl, including `fma` / `fmaf` (software, correctly rounded). `--math
   host` imports `host_sinf` / `host_cosf` instead and is experimental.
 * `libwasmrt_math.a` (`python3 -m ludens_wasm_rt.native_math -o libwasmrt_math.a [--target …]`): the same musl
