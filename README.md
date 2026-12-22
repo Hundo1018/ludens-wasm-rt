@@ -355,6 +355,8 @@ a native reference build and the wasm64 build come from one manifest.
    most one scalar. `v128`, `sret` and by-value aggregates fail (JS cannot receive v128, and Mojo lowers a ≤16-byte
    by-value struct containing a float to vector registers; `ptr + len` as two `i64` and >16-byte `byval` pointers
    are fine).
+   A struct holding exactly one scalar (`Optional[Pointer]`) is passed as that scalar, at any argument position:
+   `retarget.py` rewrites the `ptr byval({ ptr })` form Mojo emits once x86-64's six integer registers are used up.
 3. **memory audit**: a default build imports no memory; a `--threads` build imports exactly `env.memory`, shared and
    64-bit.
 4. required exports present (`memory` for a default build; `__stack_pointer`, no `memory`, for `--threads`).

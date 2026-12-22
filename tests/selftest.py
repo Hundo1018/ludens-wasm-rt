@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ludens_wasm_rt import audit, build_wasm, moddiff, native_math, parity, wasm_toml, wasmbin  # noqa: E402
+from ludens_wasm_rt import audit, build_wasm, moddiff, native_math, parity, retarget, wasm_toml, wasmbin  # noqa: E402
 from ludens_wasm_rt.wasmtime_host import Rt  # noqa: E402
 
 TESTS = ROOT / "tests"
@@ -120,6 +120,7 @@ def main() -> int:
         res = node(TESTS / "fnptr_probe.mjs", fnptr)
         print(res.stdout.rstrip())
         check(res.returncode == 0, f"fnptr probe {res.stderr[-300:]}")
+    byval_scalars()
     gates()
     parity_runner()
     mojo_option()
@@ -372,6 +373,38 @@ def parity_runner() -> None:
             check("parity_probe" in str(e), f"parity runner on {host}: a non-zero return raises, naming the export ({e})")
     check(parity.compare(["a", "b", "c"], want, want, "probe") and not parity.compare(["a", "b", "c"], want, [21, 0, 7], "probe"),
           "compare: equal lists pass, one different value fails")
+
+
+def byval_scalars() -> None:
+    """One-pointer structs past the sixth integer argument: native and wasm64 print the same 12 lines."""
+    ty = "{ { { { ptr } } } }"
+    check([retarget.single_scalar(t) for t in (ty, "{ [1 x { i32 }] }", "double", "{ ptr, i64 }", "[2 x i32]", "{  }")]
+          == ["ptr", "i32", "double", None, None, None], "single_scalar: one scalar at any depth, else None")
+    pass_ = retarget.ScalarByval()
+    lines = [f"define i32 @f(i64 %0, ptr noundef byval({ty}) align 8 %1, ptr byval({{ i64, i64, i64 }}) align 8 %2) {{\n",
+             "  %4 = load ptr, ptr %1, align 8\n", "  %5 = load ptr, ptr %1, align 8\n", "  %10 = load i64, ptr %2, align 8\n",
+             f"  %11 = call i32 %4(ptr byval({ty}) %1, i64 %10)\n", "}\n", f"declare void @g(ptr byval({ty}), i64)\n"]
+    got = "".join(pass_.feed(x) for x in lines)
+    want = ("define i32 @f(i64 %0, ptr %1, ptr byval({ i64, i64, i64 }) align 8 %2) {\n"
+            "  %byval.1 = alloca ptr, align 8\n  store ptr %1, ptr %byval.1, align 8\n"
+            "  %4 = load ptr, ptr %byval.1, align 8\n  %5 = load ptr, ptr %byval.1, align 8\n  %10 = load i64, ptr %2, align 8\n"
+            "  %byval.arg.2.0 = load ptr, ptr %byval.1, align 1\n  %11 = call i32 %4(ptr %byval.arg.2.0, i64 %10)\n}\n"
+            "declare void @g(ptr, i64)\n")
+    check(got == want and pass_.count == 3, f"ScalarByval on a definition, an indirect call and a declaration:\n{got if got != want else ''}")
+    fx = TESTS / "fixtures" / "byval"
+    (fx / "build").mkdir(exist_ok=True)
+    subprocess.run(["clang", "-c", "-O2", str(fx / "byval.c"), "-o", str(fx / "build" / "byval.o")], check=True)
+    subprocess.run(["llvm-ar", "rcs", str(fx / "build" / "libbyval.a"), str(fx / "build" / "byval.o")], check=True)
+    nat = BUILD / "byval_native"
+    p = driver([str(TESTS / "byval_probe.mojo"), "--lib", str(fx), "--target", "native", "-o", str(nat)])
+    check(p.returncode == 0, f"build byval_probe --target native {p.stderr[-300:]}")
+    mod = build("byval", "byval_probe.mojo", "--lib", str(fx), "--export", "byval_*")
+    if p.returncode == 0 and mod:
+        a = subprocess.run([str(nat)], capture_output=True, text=True).stdout
+        res = node("-e", f"""import('{ROOT}/ludens_wasm_rt/host.mjs').then(async m => {{
+            const rt = await m.instantiate(require('fs').readFileSync('{mod}')); rt.call('byval_probe'); }})""")
+        check(a == res.stdout and a.count("\n") == 12 and a.endswith("exported 10630061\n"),
+              f"byval_probe: native == wasm64, 12 lines {res.stderr[-300:]}{'' if a == res.stdout else a + res.stdout}")
 
 
 def native_target() -> None:
