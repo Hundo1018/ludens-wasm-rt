@@ -10,7 +10,7 @@ from std.memory import alloc, Layout
 @export
 def threads_fill(base: UInt64, lo: Int64, hi: Int64) abi("C") -> Int64:
     """out[i] for i in [lo, hi), out at address base."""
-    var out = Pointer[Float64, MutUntrackedOrigin](unsafe_from_address=Int(base))
+    var out = Pointer[Float64, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(base))
     for i in range(Int(lo), Int(hi)):
         var n = 16 + i % 48
         var xs = List[Float64](capacity=n)
@@ -26,12 +26,12 @@ def threads_fill(base: UInt64, lo: Int64, hi: Int64) abi("C") -> Int64:
 
 # ---- rt_parallel_for (the worker pool): the shape ludens-core's DISPATCH_HOST hands to a host parallel-for ----
 
-comptime Opaque = type_of(alloc[NoneType](Layout[NoneType](count=1)).unsafe_leak())
+comptime Opaque = type_of(alloc[NoneType](Layout[NoneType](length=1)).unsafe_leak())
 comptime TaskFn = def(Opaque, Int64) thin abi("C") -> None
 
 
 def _fill_one(base: UInt64, i: Int):
-    var out = Pointer[Float64, MutUntrackedOrigin](unsafe_from_address=Int(base))
+    var out = Pointer[Float64, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(base))
     var n = 16 + i % 48
     var xs = List[Float64](capacity=n)
     for k in range(n):
@@ -71,7 +71,7 @@ def threads_parallel_fill(base: UInt64, count: Int64, block: Int64) abi("C") -> 
     var items = (Int(count) + Int(block) - 1) // Int(block)
     var p = Pointer(to=task)
     external_call["rt_parallel_for", NoneType](
-        Int64(items), _fill_trampoline, p.unsafe_bitcast[NoneType]().unsafe_origin_cast[MutUntrackedOrigin]())
+        Int64(items), _fill_trampoline, p.unsafe_bitcast[NoneType]().unsafe_origin_cast[MutUnsafeUntrackedOrigin]())
     # Mojo ends `task`'s lifetime at its last use, which is taking its address: without a use after the call its
     # stack slot is dead while the items read it (ludens-core's dispatch_for takes the task as `mut`, which keeps it).
     _ = task.count
@@ -85,7 +85,7 @@ struct IotaTask(Movable):
         self.base = base
 
     def run(self, i: Int):
-        var out = Pointer[Int64, MutUntrackedOrigin](unsafe_from_address=Int(self.base))
+        var out = Pointer[Int64, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(self.base))
         (out + i)[] = (out + i)[] + Int64(i)
 
 
@@ -100,6 +100,6 @@ def threads_small_jobs(base: UInt64, jobs: Int64, items: Int64) abi("C") -> Int6
     var p = Pointer(to=task)
     for _ in range(Int(jobs)):
         external_call["rt_parallel_for", NoneType](
-            items, _iota_trampoline, p.unsafe_bitcast[NoneType]().unsafe_origin_cast[MutUntrackedOrigin]())
+            items, _iota_trampoline, p.unsafe_bitcast[NoneType]().unsafe_origin_cast[MutUnsafeUntrackedOrigin]())
     _ = task.base
     return 0

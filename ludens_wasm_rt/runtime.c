@@ -400,6 +400,7 @@ int dup(int fd) { return fd; }
 FILE* fdopen(int fd, const char* mode) { return (FILE*)(size_t)(fd + 1); }
 int fflush(FILE* f) { return 0; }
 int fclose(FILE* f) { return 0; }
+int close(int fd) { return 0; } // Mojo 1.3's print: closes the dup'ed descriptor when fdopen fails
 FILE* fopen(const char* path, const char* mode) { errno_value = ENOENT; return 0; }
 size_t fread(void* p, size_t size, size_t n, FILE* f) { return 0; }
 size_t fwrite(const void* p, size_t size, size_t n, FILE* f) {

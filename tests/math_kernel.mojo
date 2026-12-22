@@ -3,15 +3,15 @@
 Scalar entry points plus buffer loops (addresses are linear-memory offsets), so a
 million samples cost one call."""
 from std.math import sin, cos, fma
-from std.memory import UnsafePointer
+from std.memory import Pointer
 
 
-def f32p(a: Int) -> UnsafePointer[Float32, MutAnyOrigin]:
-    return UnsafePointer[Float32, MutAnyOrigin](unsafe_from_address=a)
+def f32p(a: Int) -> Pointer[Float32, MutAnyOrigin]:
+    return Pointer[Float32, MutAnyOrigin](unsafe_from_address=a)
 
 
-def f64p(a: Int) -> UnsafePointer[Float64, MutAnyOrigin]:
-    return UnsafePointer[Float64, MutAnyOrigin](unsafe_from_address=a)
+def f64p(a: Int) -> Pointer[Float64, MutAnyOrigin]:
+    return Pointer[Float64, MutAnyOrigin](unsafe_from_address=a)
 
 
 @export

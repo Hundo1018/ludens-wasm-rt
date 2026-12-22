@@ -5,7 +5,7 @@
         entry.mojo -I extra/mojo/include -o build/wasm/app.wasm --export 'web_*' \\
         [--math musl|host] [--host js|wasi] [--target wasm64|native] [--threads]
 
-Each --lib directory holds a wasm.toml (see wasm_toml.py). Mojo 1.2.0 has no
+Each --lib directory holds a wasm.toml (see wasm_toml.py). Mojo 1.3.0 has no
 WebAssembly target, so:
   1. mojo build --emit llvm (+ each lib's mojo_defines, --target-cpu x86-64)
   2. retarget.py   triple / datalayout swap
@@ -201,11 +201,11 @@ MOJO: list[str] = ["mojo"]
 WASM_OPT_LEVELS = ["O1", "O2", "O3", "O4", "Os", "Oz"]
 # runtime provides KGEN / AsyncRT symbols whose signatures are Mojo's private ones, so a new minor release can break
 # the build silently. Anything else stops the build unless --allow-mojo-version (or LUDENS_ALLOW_MOJO_VERSION=1) is given.
-SUPPORTED_MOJO = (1, 2)
+SUPPORTED_MOJO = (1, 3)
 
 
 def parse_mojo_version(text: str) -> tuple[int, int, int] | None:
-    """(major, minor, patch) from `mojo --version` output such as 'Mojo 1.2.0 (2016d0cd)', or None."""
+    """(major, minor, patch) from `mojo --version` output such as 'Mojo 1.3.0 (421b1046)', or None."""
     m = re.search(r"(\d+)\.(\d+)\.(\d+)", text)
     return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
 

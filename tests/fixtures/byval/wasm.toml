@@ -1,0 +1,6 @@
+[lib]
+name = "byval_fixture"
+c_sources = ["byval.c"]
+
+[native]
+static_libs = ["build/libbyval.a"]

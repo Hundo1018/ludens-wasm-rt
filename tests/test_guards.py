@@ -33,19 +33,19 @@ def exits(fn) -> str | None:
 
 # --- Mojo version -------------------------------------------------------------------------------------------------
 v = build_wasm.parse_mojo_version
-check(v("Mojo 1.2.0 (2016d0cd)") == (1, 2, 0), "parses 'Mojo 1.2.0 (2016d0cd)'")
-check(v("mojo 1.3.0.dev2026112005") == (1, 3, 0), "parses a dev release as its release number")
+check(v("Mojo 1.3.0 (421b1046)") == (1, 3, 0), "parses 'Mojo 1.3.0 (421b1046)'")
+check(v("mojo 1.4.0.dev2026112005") == (1, 4, 0), "parses a dev release as its release number")
 check(v("no digits here") is None, "no version in the output -> None")
 
 saved = list(build_wasm.MOJO)
 try:
     fake = lambda text: [sys.executable, "-c", f"print({text!r})"]
-    build_wasm.MOJO[:] = fake("Mojo 1.2.4 (abcd)")
-    check(exits(lambda: build_wasm.check_mojo_version(False)) is None, "Mojo 1.2.x passes")
-    build_wasm.MOJO[:] = fake("Mojo 1.3.0 (abcd)")
+    build_wasm.MOJO[:] = fake("Mojo 1.3.4 (abcd)")
+    check(exits(lambda: build_wasm.check_mojo_version(False)) is None, "Mojo 1.3.x passes")
+    build_wasm.MOJO[:] = fake("Mojo 1.4.0 (abcd)")
     msg = exits(lambda: build_wasm.check_mojo_version(False))
-    check(msg is not None and "1.3.0" in msg and "--allow-mojo-version" in msg, "Mojo 1.3.0 stops the build and names the override")
-    check(exits(lambda: build_wasm.check_mojo_version(True)) is None, "--allow-mojo-version lets 1.3.0 through (with a warning)")
+    check(msg is not None and "1.4.0" in msg and "--allow-mojo-version" in msg, "Mojo 1.4.0 stops the build and names the override")
+    check(exits(lambda: build_wasm.check_mojo_version(True)) is None, "--allow-mojo-version lets 1.4.0 through (with a warning)")
     build_wasm.MOJO[:] = fake("")
     check(exits(lambda: build_wasm.check_mojo_version(False)) is not None, "a compiler that prints no version stops the build")
 finally:

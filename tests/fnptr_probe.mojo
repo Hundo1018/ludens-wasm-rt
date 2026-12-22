@@ -7,18 +7,18 @@ from std.memory import OpaquePointer, Pointer
 from std.sys import size_of
 
 
-def c_fn_ptr[F: TrivialRegisterPassable](f: F) -> OpaquePointer[MutUntrackedOrigin]:
+def c_fn_ptr[F: TrivialRegisterPassable](f: F) -> OpaquePointer[MutUnsafeUntrackedOrigin]:
     """The address of an `abi("C")` function; on wasm64 its function-table index."""
-    comptime assert size_of[F]() == size_of[OpaquePointer[MutUntrackedOrigin]](), (
+    comptime assert size_of[F]() == size_of[OpaquePointer[MutUnsafeUntrackedOrigin]](), (
         "c_fn_ptr takes an abi(\"C\") function value"
     )
     var slot = f
-    return Pointer(to=slot).unsafe_bitcast[OpaquePointer[MutUntrackedOrigin]]()[]
+    return Pointer(to=slot).unsafe_bitcast[OpaquePointer[MutUnsafeUntrackedOrigin]]()[]
 
 
 @fieldwise_init
 struct StrView(TrivialRegisterPassable):
-    var data: Pointer[NoneType, MutUntrackedOrigin]
+    var data: Pointer[NoneType, MutUnsafeUntrackedOrigin]
     var length: UInt
 
 
@@ -29,8 +29,8 @@ def add1(x: Int32) abi("C") -> Int32:
 def view_callback(
     status: UInt32,
     message: StrView,
-    userdata1: OpaquePointer[MutUntrackedOrigin],
-    userdata2: OpaquePointer[MutUntrackedOrigin],
+    userdata1: OpaquePointer[MutUnsafeUntrackedOrigin],
+    userdata2: OpaquePointer[MutUnsafeUntrackedOrigin],
 ) abi("C"):
     userdata1.unsafe_bitcast[UInt32]()[] = status
 
