@@ -1,6 +1,6 @@
 # ludens-wasm-rt
 
-Mojo 1.2.0 has no WebAssembly target. This repo supplies the missing piece so a Mojo package can be built to a
+Mojo 1.3.0 has no WebAssembly target. This repo supplies the missing piece so a Mojo package can be built to a
 **wasm64** module: Modular's x86 host IR is retargeted, a minimal libc and Mojo runtime stubs are linked in,
 several libraries' manifests are merged into one module, and a JS host composes imports and enforces the
 re-entry rule. LLVM (`opt` / `llc` / `wasm-ld`) does the compiling.

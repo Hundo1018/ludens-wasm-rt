@@ -3,7 +3,7 @@
 
     python3 -I tools/wasm/retarget.py in.ll out.ll
 
-Mojo 1.2.0 cannot emit WebAssembly itself, but `mojo build --emit llvm` IR built
+Mojo 1.3.0 cannot emit WebAssembly itself, but `mojo build --emit llvm` IR built
 for a baseline x86-64 CPU is close to target-neutral. This swaps the triple and
 datalayout, strips the x86 target-cpu / target-features attributes, and stubs
 the two x86 MXCSR intrinsics (an FTZ/DAZ guard in the stdlib). Method and
