@@ -1,0 +1,17 @@
+name: merge-notice
+
+# After a workflow run finishes: tell the session that merges PRs when a PR is ready, when a train may leave, and what
+# main and the nightly runs gave. The rule and its script are in ludens-engine (docs/merging.md "When a train leaves").
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+jobs:
+  notice:
+    uses: Hundo1018/ludens-engine/.github/workflows/merge-notice.yml@main
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: write
