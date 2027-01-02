@@ -26,6 +26,8 @@ section is an interface); this page says where to look.
   contraction changes results), the Mojo flag is `--target-cpu x86-64` (no FMA).
 - The toolchain is pinned in `pixi.toml` (LLVM 23.1.7: `clang`, `llc`, `opt`, `wasm-ld`, `llvm-nm` share one major
   version). A pin change reruns every test.
+- Every Sunday `.github/workflows/mojo-dev.yml` runs the tests on Mojo's development version and keeps the result in the
+  issue labelled `mojo-dev`; it blocks nothing.
 - Tests: `pixi run test-unit`, `pixi run selftest`, `pixi run test-threads` (CI runs the three). Report measured sizes
   and hashes, not "works".
 - Commits: Conventional Commits (`feat(build): ...`, `fix(host): ...`). Branches: `feature/<issue>-<topic>`.

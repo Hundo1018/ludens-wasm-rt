@@ -29,7 +29,7 @@ def k_sin_buf(src: Int, dst: Int, n: Int) abi("C"):
     var s = f32p(src)
     var d = f32p(dst)
     for i in range(n):
-        d[i] = sin(s[i])
+        d.unsafe_offset(i)[] = sin(s.unsafe_offset(i)[])
 
 
 @export
@@ -37,7 +37,7 @@ def k_cos_buf(src: Int, dst: Int, n: Int) abi("C"):
     var s = f32p(src)
     var d = f32p(dst)
     for i in range(n):
-        d[i] = cos(s[i])
+        d.unsafe_offset(i)[] = cos(s.unsafe_offset(i)[])
 
 
 @export
@@ -47,7 +47,7 @@ def k_fmaf_buf(a: Int, b: Int, c: Int, dst: Int, n: Int) abi("C"):
     var pc = f32p(c)
     var d = f32p(dst)
     for i in range(n):
-        d[i] = fma(pa[i], pb[i], pc[i])
+        d.unsafe_offset(i)[] = fma(pa.unsafe_offset(i)[], pb.unsafe_offset(i)[], pc.unsafe_offset(i)[])
 
 
 @export
@@ -57,7 +57,7 @@ def k_fma_buf(a: Int, b: Int, c: Int, dst: Int, n: Int) abi("C"):
     var pc = f64p(c)
     var d = f64p(dst)
     for i in range(n):
-        d[i] = fma(pa[i], pb[i], pc[i])
+        d.unsafe_offset(i)[] = fma(pa.unsafe_offset(i)[], pb.unsafe_offset(i)[], pc.unsafe_offset(i)[])
 
 
 def main():
