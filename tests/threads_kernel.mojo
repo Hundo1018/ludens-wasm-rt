@@ -20,7 +20,7 @@ def threads_fill(base: UInt64, lo: Int64, hi: Int64) abi("C") -> Int64:
         for r in range(50):
             for k in range(len(xs)):
                 s = s * 0.999 + xs[k] * Float64(r)
-        (out + i)[] = s
+        out.unsafe_offset(i)[] = s
     return 0
 
 
@@ -40,7 +40,7 @@ def _fill_one(base: UInt64, i: Int):
     for r in range(50):
         for k in range(len(xs)):
             s = s * 0.999 + xs[k] * Float64(r)
-    (out + i)[] = s
+    out.unsafe_offset(i)[] = s
 
 
 struct FillTask(Movable):
@@ -86,7 +86,7 @@ struct IotaTask(Movable):
 
     def run(self, i: Int):
         var out = Pointer[Int64, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(self.base))
-        (out + i)[] = (out + i)[] + Int64(i)
+        out.unsafe_offset(i)[] += Int64(i)
 
 
 def _iota_trampoline(data: Opaque, i: Int64) abi("C"):

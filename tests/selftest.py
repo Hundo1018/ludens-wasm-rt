@@ -44,7 +44,7 @@ def driver(args: list[str], expect_ok: bool = True) -> subprocess.CompletedProce
 def build(name: str, entry: str, *extra: str, out: str | None = None) -> Path | None:
     target = BUILD / (out or f"{name}.wasm")
     proc = driver([str(TESTS / entry), "-o", str(target), *extra])
-    if not check(proc.returncode == 0, f"build {name}: {(proc.stdout.strip() or proc.stderr)[-300:]}"):
+    if not check(proc.returncode == 0, f"build {name}: {(proc.stdout.strip() if proc.returncode == 0 else proc.stderr)[-300:]}"):
         return None
     return target
 
