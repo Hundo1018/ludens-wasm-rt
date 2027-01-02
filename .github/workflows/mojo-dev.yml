@@ -1,0 +1,20 @@
+name: mojo-dev
+
+# Weekly: the tests on Mojo's development version. Blocks nothing; the result is the issue labelled mojo-dev. The steps are
+# ludens-engine's (scripts/mojo_dev.py there).
+on:
+  schedule:
+    - cron: "23 19 * * 6"  # Sunday 03:23 Asia/Taipei
+  workflow_dispatch:
+
+jobs:
+  mojo-dev:
+    permissions:
+      contents: read
+      issues: write
+    uses: Hundo1018/ludens-engine/.github/workflows/mojo-dev-run.yml@main
+    with:
+      commands: |
+        pixi run test-unit
+        pixi run selftest
+        pixi run test-threads
